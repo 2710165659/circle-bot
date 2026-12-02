@@ -1,0 +1,59 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { imageUrl } from '../../shared/imageUrl.js'
+import type { ConversationContact, ConversationKind } from '../../shared/ConversationContact.js'
+
+interface ContactRow {
+  id: string
+  kind: ConversationKind
+  name: string | null
+  avatar: string | null
+  timestamp: string
+  lastSender: string
+}
+
+export class ConversationDirectory {
+  constructor(private readonly db: DatabaseSync) {
+    db.exec(`CREATE TABLE IF NOT EXISTS conversation_labels (
+      app_id TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, name TEXT NOT NULL,
+      PRIMARY KEY(app_id,kind,target)
+    )`)
+  }
+
+  list(appId: string): ConversationContact[] {
+    const rows = this.db.prepare(`
+      WITH history AS (
+        SELECT kind, target, nickname, timestamp, row_id,
+          CASE kind WHEN 'group' THEN COALESCE(
+            NULLIF(TRIM(json_extract(raw, '$.group_name')), ''), NULLIF(TRIM(json_extract(raw, '$.group.name')), '')
+          ) ELSE NULLIF(NULLIF(nickname, '未提供昵称'), '') END AS name,
+          CASE kind WHEN 'group' THEN COALESCE(
+            NULLIF(json_extract(raw, '$.group_avatar'), ''), NULLIF(json_extract(raw, '$.group.avatar'), '')
+          ) ELSE avatar END AS avatar
+        FROM messages WHERE app_id=? AND direction='received' AND COALESCE(json_extract(raw, '$.author.bot'), 0)=0
+      ), contacts AS (
+        SELECT kind, target, nickname, timestamp,
+          FIRST_VALUE(name) OVER (PARTITION BY kind,target ORDER BY name IS NULL,row_id DESC) AS name,
+          FIRST_VALUE(avatar) OVER (PARTITION BY kind,target ORDER BY avatar IS NULL,row_id DESC) AS avatar,
+          ROW_NUMBER() OVER (PARTITION BY kind,target ORDER BY row_id DESC) AS most_recent
+        FROM history
+      )
+      SELECT c.kind, c.target AS id, COALESCE(l.name,c.name) AS name, c.avatar, c.timestamp, c.nickname AS lastSender
+      FROM contacts c LEFT JOIN conversation_labels l ON l.app_id=? AND l.kind=c.kind AND l.target=c.target
+      WHERE c.most_recent=1 ORDER BY c.timestamp DESC, c.kind, c.target
+    `).all(appId, appId) as unknown as ContactRow[]
+    return rows.map(({ id, kind, name, avatar, timestamp, lastSender }) => ({
+      id, kind, name: name || `${kind === 'group' ? '群聊' : '私聊'} · ${id.slice(-6)}`,
+      avatar: imageUrl(avatar), timestamp, lastSender, fallbackName: !name,
+    }))
+  }
+
+  renameGroup(appId: string, id: string, name: string) {
+    const exists = this.db.prepare("SELECT 1 FROM messages WHERE app_id=? AND kind='group' AND target=? AND direction='received' LIMIT 1").get(appId, id)
+    if (!exists) return false
+    if (name) this.db.prepare(`INSERT INTO conversation_labels VALUES (?, 'group', ?, ?)
+      ON CONFLICT(app_id,kind,target) DO UPDATE SET name=excluded.name`).run(appId, id, name)
+    else this.db.prepare("DELETE FROM conversation_labels WHERE app_id=? AND kind='group' AND target=?").run(appId, id)
+    return true
+  }
+}
+

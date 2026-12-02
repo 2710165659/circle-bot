@@ -1,0 +1,8 @@
+.env
+/logs/
+__pycache__/
+.venv/
+node_modules/
+dist/
+.vsccode/
+.local/

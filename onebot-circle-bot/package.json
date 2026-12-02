@@ -1,0 +1,29 @@
+{
+  "name": "circle-bot",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "tsc && vue-tsc -p tsconfig.web.json && vite build",
+    "serve": "node --env-file-if-exists=.env dist/server/index.js"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "daisyui": "^5.8.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vue-tsc": "^3.3.14"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "^1.7.0",
+    "@earendil-works/pi-ai": "^1.7.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "vue": "^3.5.46",
+    "zod": "^4.6.7"
+  }
+}

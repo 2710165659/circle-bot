@@ -1,0 +1,144 @@
+import { runAgentLoop } from '@earendil-works/pi-agent-core'
+import type { StreamFn, AgentTool } from '@earendil-works/pi-agent-core'
+import type { AssistantMessage, Message, Model } from '@earendil-works/pi-ai'
+import { streamSimple as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions'
+import { streamSimple as streamResponses } from '@earendil-works/pi-ai/api/openai-responses'
+import { streamSimple as streamClaude } from '@earendil-works/pi-ai/api/anthropic-messages'
+import { streamSimple as streamGemini } from '@earendil-works/pi-ai/api/google-generative-ai'
+import { aiProvider } from '../../shared/AIProviders.js'
+import type { AISettings } from './AIConfig.js'
+import { completionFetch } from './completionFetch.js'
+
+export interface ChatEntry {
+  role: 'user' | 'assistant'
+  text: string
+  timestamp: number
+}
+
+export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = ''): Promise<string> {
+  const provider = aiProvider(settings.protocol)
+  const model: Model<typeof provider.api> = {
+    id: settings.model, name: settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
+    reasoning: settings.reasoning !== 'off', input: ['text'], contextWindow: 128_000, maxTokens: settings.maxTokens,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    headers: provider.id === 'xiaomi' && settings.apiKey ? { 'api-key': settings.apiKey } : undefined,
+  }
+  const messages: Message[] = history.map(entry => entry.role === 'user'
+    ? { role: 'user', content: entry.text, timestamp: entry.timestamp }
+    : {
+        role: 'assistant', content: [{ type: 'text', text: entry.text }], timestamp: entry.timestamp,
+        api: model.api, provider: model.provider, model: model.id, stopReason: 'stop',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      })
+  const stream: StreamFn = (selected, context, options) => {
+    if (provider.api === 'anthropic-messages') return streamClaude(selected as Model<'anthropic-messages'>, context, options)
+    if (provider.api === 'google-generative-ai') return streamGemini(selected as Model<'google-generative-ai'>, context, options)
+    if (provider.api === 'openai-responses') return streamResponses(selected as Model<'openai-responses'>, context, options)
+    return streamCompletions(selected as Model<'openai-completions'>, context, { ...options, fetch: completionFetch(settings.completionMode) })
+  }
+  const result = await runAgentLoop([], { messages }, {
+    model, apiKey: settings.apiKey || 'unused', maxTokens: settings.maxTokens, maxRetries: 0, timeoutMs: settings.timeoutSeconds * 1000,
+    temperature: settings.temperature,
+    disableContinuation: true,
+    reasoning: settings.reasoning === 'off' ? undefined : settings.reasoning,
+    onPayload: payload => {
+      const body = payload as Record<string, unknown>
+      const customTarget = provider.api === 'google-generative-ai' ? body.config as Record<string, unknown> : body
+      Object.assign(customTarget, settings.parameters)
+      if (settings.topP !== undefined) {
+        if (provider.api === 'google-generative-ai') {
+          customTarget.topP = settings.topP
+        } else body.top_p = settings.topP
+      }
+      return body
+    },
+    convertToLlm: entries => entries.filter((entry): entry is Message => ['system', 'user', 'assistant', 'toolResult'].includes(entry.role)),
+    prepareRequest: tools || prompt ? async ({ context }) => {
+      const selected = await tools?.() ?? []
+      return { context: { tools: selected, messages: [
+        { role: 'system' as const, content: prompt, timestamp: Date.now(), toolsAdded: selected.map(({ name, description, parameters }) => ({ name, description, parameters })) },
+        ...context.messages.filter(entry => entry.role !== 'system'),
+      ] } }
+    } : undefined,
+  }, () => {}, signal, stream)
+  const answer = result.findLast((entry): entry is AssistantMessage => entry.role === 'assistant')
+  if (!answer || !['stop', 'length'].includes(answer.stopReason) || answer.content.some(block => block.type === 'toolCall')) throw new Error('模型未返回可发送的文本。')
+  const text = answer.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
+  return text
+}
+
+interface PendingMessage {
+  text: string
+  timestamp: number
+  run: (history: ChatEntry[], signal: AbortSignal) => Promise<string[]>
+}
+
+interface PendingCommand {
+  command: (history: ChatEntry[], signal: AbortSignal) => Promise<ChatEntry[]>
+}
+
+interface GroupSession {
+  history: ChatEntry[]
+  pending: (PendingMessage | PendingCommand)[]
+  running?: Promise<void>
+}
+
+export class GroupAgent {
+  #groups = new Map<string, GroupSession>()
+  #controller = new AbortController()
+  error: string | null = null
+
+  reset(clearHistory = true) {
+    this.#controller.abort()
+    this.#controller = new AbortController()
+    if (clearHistory) this.#groups.clear()
+    this.error = null
+  }
+
+  enqueue(group: string, text: string, run: PendingMessage['run']): Promise<void> {
+    return this.schedule(group, { text, timestamp: Date.now(), run })
+  }
+
+  command(group: string, command: PendingCommand['command']): Promise<void> {
+    return this.schedule(group, { command })
+  }
+
+  private schedule(group: string, work: PendingMessage | PendingCommand) {
+    let session = this.#groups.get(group)
+    if (!session) {
+      session = { history: [], pending: [] }
+      this.#groups.set(group, session)
+    }
+    session.pending.push(work)
+    session.running ??= this.drain(session, this.#controller.signal)
+    return session.running
+  }
+
+  private async drain(session: GroupSession, signal: AbortSignal) {
+    await Promise.resolve()
+    try {
+      while (!signal.aborted && session.pending.length) {
+        try {
+          this.error = null
+          const first = session.pending[0]
+          if ('command' in first) {
+            session.pending.shift()
+            const updated = await first.command([...session.history], signal)
+            if (!signal.aborted) session.history = updated
+            continue
+          }
+          const commandIndex = session.pending.findIndex(work => 'command' in work)
+          const batch = session.pending.splice(0, commandIndex < 0 ? session.pending.length : commandIndex) as PendingMessage[]
+          session.history.push(...batch.map(({ text, timestamp }) => ({ role: 'user' as const, text, timestamp })))
+          const sent = await batch.at(-1)!.run([...session.history], signal)
+          if (signal.aborted) return
+          session.history.push(...sent.filter(Boolean).map(text => ({ role: 'assistant' as const, text, timestamp: Date.now() })))
+        } catch (error) {
+          if (!signal.aborted) this.error = error instanceof Error ? error.message : 'AI 回复失败。'
+        }
+      }
+    } finally {
+      session.running = undefined
+    }
+  }
+}

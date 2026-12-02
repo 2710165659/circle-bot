@@ -1,0 +1,342 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { QQApi, QQApiError, QQEvents, QQGateway, QQMessages, QQWebhook, QQWebhookError } from '../qqbot-sdk/index.js'
+import type { ReceivedMessage } from '../qqbot-sdk/index.js'
+import type { GatewayStatus } from '../qqbot-sdk/QQGateway.js'
+import type { Credentials } from '../qqbot-sdk/model/Credentials.js'
+import type { CurrentUser } from '../qqbot-sdk/model/CurrentUser.js'
+import type { EventMode, ManagementStatus } from '../../shared/ManagementStatus.js'
+import type { LiveMessage } from '../../shared/LiveMessage.js'
+import { imageUrl } from '../../shared/imageUrl.js'
+import type { BotConfig } from '../config/BotConfig.js'
+import type { AIConfig } from '../custom-agent/AIConfig.js'
+import { generateReply } from '../custom-agent/GroupAgent.js'
+import type { GroupAgent } from '../custom-agent/GroupAgent.js'
+import type { Command, ConversationConfig } from '../custom-agent/ConversationConfig.js'
+import type { MessageStore } from '../qqbot-mcp-bridge/MessageStore.js'
+import { ConversationPermission } from '../qqbot-mcp-bridge/ConversationPermission.js'
+import { QQBridge } from '../qqbot-mcp-bridge/QQBridge.js'
+import type { ScheduledMessages } from '../qqbot-mcp-bridge/ScheduledMessages.js'
+import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
+import { MCPRuntime } from '../qqbot-mcp-bridge/MCPRuntime.js'
+import { header, json, rawBody } from '../http/http.js'
+
+interface Dependencies {
+  botConfig: BotConfig
+  aiConfig: AIConfig
+  conversationConfig: ConversationConfig
+  groupAgent: GroupAgent
+  mcpConfig: MCPConfig
+  schedules: ScheduledMessages
+  store: MessageStore
+  mode: EventMode
+}
+
+export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent, mcpConfig, schedules, store, mode }: Dependencies) {
+  const environmentAppId = process.env.CIRCLE_QQ_AppID?.trim()
+  const environmentSecret = process.env.CIRCLE_QQ_AppSecret?.trim()
+  let credentials: Credentials | undefined = botConfig.active ?? (!botConfig.hasConfiguration && environmentAppId && environmentSecret
+    ? { appId: environmentAppId, clientSecret: environmentSecret }
+    : undefined)
+  let api = credentials ? new QQApi(credentials) : undefined
+  const messages: Record<ReceivedMessage['kind'], LiveMessage[]> = { group: credentials ? store.recent(credentials.appId, 'group') : [], private: credentials ? store.recent(credentials.appId, 'private') : [] }
+  function recordMessage({ kind, targetOpenId, senderOpenId, message }: ReceivedMessage) {
+    if (!credentials) return
+    const images: LiveMessage['images'] = []
+    const urls = new Set<string>()
+    for (const attachment of Array.isArray(message.attachments) ? message.attachments : []) {
+      if (typeof attachment?.content_type !== 'string' || !attachment.content_type.startsWith('image/')) continue
+      if (typeof attachment.url !== 'string' || urls.has(attachment.url)) continue
+      try {
+        const raw = attachment.url
+        const url = new URL(raw.startsWith('//') ? `https:${raw}` : raw)
+        if (url.protocol !== 'https:' || url.username || url.password) continue
+        urls.add(raw)
+        images.push({ url: url.href, label: typeof attachment.filename === 'string' ? attachment.filename : '图片' })
+      } catch {
+        continue
+      }
+    }
+    const entry: LiveMessage = {
+      id: message.id,
+      conversation: targetOpenId,
+      sender: senderOpenId,
+      nickname: (kind === 'group' ? message.author.member_nickname : undefined) || message.author.username || '未提供昵称',
+      avatar: imageUrl(message.author.avatar),
+      text: typeof message.content === 'string' ? message.content : '',
+      timestamp: typeof message.timestamp === 'string' ? message.timestamp : '',
+      images,
+    }
+    const saved = store.save({ appId: credentials.appId, kind, target: targetOpenId }, entry, 'received', message)
+    if (saved.inserted) appendMessage(kind, entry)
+    return saved
+  }
+  function appendMessage(kind: ReceivedMessage['kind'], message: LiveMessage) {
+    const entries = messages[kind]
+    const index = entries.findIndex(entry => entry.id === message.id && entry.conversation === message.conversation)
+    if (index >= 0) entries[index] = message
+    else entries.push(message)
+    if (entries.length > 100) entries.shift()
+  }
+
+  function handleMessage(received: ReceivedMessage) {
+    const saved = recordMessage(received)
+    if (!saved?.inserted || received.message.author.bot || received.senderOpenId === latestAccount?.id) return
+    const text = received.message.content?.trim() || (received.message.attachments?.length ? '[附件消息]' : '')
+    if (!text) return
+    const activeApi = api
+    const activeGeneration = generation
+    const appId = credentials!.appId
+    const scope = { appId, kind: received.kind, target: received.targetOpenId }
+    if (!activeApi) return
+    const createBridge = (signal: AbortSignal) => {
+      const permission = new ConversationPermission(scope, activeApi, received.message.id, saved.ref, received.senderOpenId, signal, () => activeGeneration === generation && activeApi === api)
+      return new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(received.kind, message), schedules)
+    }
+    const session = `${appId}:${received.kind}:${received.targetOpenId}`
+    const matchedCommand = text.match(/^\/(new|compile|compact)$/)?.[1]
+    const commandName = (matchedCommand === 'compact' ? 'compile' : matchedCommand) as Command | undefined
+    const groups = () => conversationConfig.groups(received.kind, received.targetOpenId)
+    if (commandName && conversationConfig.commandEnabled(commandName, groups())) {
+      void groupAgent.command(session, async (history, signal) => {
+        const bridge = createBridge(signal)
+        if (commandName === 'new') {
+          await bridge.send({ text: '已开启新对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '新对话已开启，确认消息发送失败。' })
+          return []
+        }
+        if (!history.length || !aiConfig.settings) {
+          await bridge.send({ text: history.length ? '请先配置模型。' : '当前没有需要压缩的对话。' })
+          return history
+        }
+        let summary: string
+        try {
+          summary = await generateReply(aiConfig.settings, [{ role: 'user', text: JSON.stringify(history), timestamp: Date.now() }], signal, undefined,
+            '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。')
+          if (!summary.trim() || summary === '[[NO_REPLY]]') throw new Error('摘要为空。')
+        } catch (error) {
+          if (!signal.aborted) await bridge.send({ text: '压缩对话失败，已保留原上下文。' })
+          throw error
+        }
+        await bridge.send({ text: '已压缩当前对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '对话已压缩，确认消息发送失败。' })
+        return [{ role: 'user', text: `此前对话摘要：\n${summary}`, timestamp: Date.now() }]
+      })
+      return
+    }
+    if (!aiConfig.settings) return
+    const name = (received.kind === 'group' ? received.message.author.member_nickname : undefined) || received.message.author.username || '用户'
+    const context = JSON.stringify({ name, ref: saved.ref, time: received.message.timestamp || new Date().toISOString(), text })
+    void groupAgent.enqueue(session, context, async (history, signal) => {
+      if (!aiConfig.settings) return []
+      const bridge = createBridge(signal)
+      const userGroups = groups()
+      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => conversationConfig.toolEnabled(key, userGroups))
+      try {
+        const answer = await generateReply(aiConfig.settings, history, signal, () => runtime.tools(signal), conversationConfig.prompt(received.kind, userGroups))
+        bridge.permission.check()
+        if (!bridge.sent.length && answer && answer !== '[[NO_REPLY]]') await bridge.send({ text: answer })
+      } catch (error) {
+        if (!bridge.sent.length) throw error
+        groupAgent.error = '部分消息发送成功，后续处理失败。'
+      } finally {
+        await runtime.close()
+      }
+      const sent = new Map(bridge.sent.map(message => [message.ref, message.text]))
+      return [...sent.values()]
+    })
+  }
+
+  let onEvent = QQEvents.receiver(handleMessage)
+
+  let gateway: GatewayStatus = 'stopped'
+  let webhook: ManagementStatus['webhook'] = 'disabled'
+  let receiveWebhook: ReturnType<typeof QQWebhook.receiver> | undefined
+  let generation = 0
+
+  const savedAccount = botConfig.active?.account
+  let latestAccount: ManagementStatus['account'] = savedAccount ? { id: savedAccount.id, username: savedAccount.username, avatar: imageUrl(savedAccount.avatar) ?? '', bot: savedAccount.bot } : null
+  let accountError: string | undefined
+  let checkedAt = ''
+  let refresh: Promise<void> | undefined
+
+  async function getStatus(force: boolean): Promise<ManagementStatus> {
+    const age = Date.now() - Date.parse(checkedAt)
+    if (refresh || !checkedAt || (force ? age > 1_000 : age > 60_000)) {
+      refresh ??= checkAccount().finally(() => { refresh = undefined })
+      await refresh
+    }
+    return { appId: credentials?.appId ?? null, mode, gateway, webhook, account: latestAccount, error: accountError, checkedAt }
+  }
+
+  async function checkAccount() {
+    const requestGeneration = generation
+    const requestApi = api
+    let account: ManagementStatus['account'] = null
+    let message: string | undefined
+    try {
+      if (!requestApi) return
+      const { id, username, avatar, bot } = await QQMessages.getCurrentUser(requestApi)
+      if (typeof id !== 'string' || !id || typeof username !== 'string') throw new Error('Invalid account response')
+      account = { id, username, avatar: imageUrl(avatar) ?? '', bot }
+    } catch (error) {
+      if (!requestApi) message = '请添加 QQ 机器人，填写 AppID 和 AppSecret。'
+      else if (error instanceof QQApiError) message = `QQ 平台拒绝了账号查询（${error.code ?? error.status}）。`
+      else message = '暂时无法连接 QQ 平台，请稍后刷新。'
+    }
+    if (requestGeneration === generation) {
+      latestAccount = account
+      accountError = message
+      checkedAt = new Date().toISOString()
+    }
+  }
+
+  function useBot(nextCredentials: Credentials, nextApi: QQApi, account: CurrentUser) {
+    generation += 1
+    groupAgent.reset()
+    stopGateway?.()
+    credentials = nextCredentials
+    api = nextApi
+    messages.group.length = 0
+    messages.private.length = 0
+    messages.group.push(...store.recent(nextCredentials.appId, 'group'))
+    messages.private.push(...store.recent(nextCredentials.appId, 'private'))
+    const activeGeneration = generation
+    onEvent = QQEvents.receiver(message => {
+      if (generation === activeGeneration) handleMessage(message)
+    })
+    latestAccount = { id: account.id, username: account.username, avatar: imageUrl(account.avatar) ?? '', bot: account.bot }
+    accountError = undefined
+    checkedAt = new Date().toISOString()
+    startEvents()
+  }
+
+  async function configureBot(request: IncomingMessage, response: ServerResponse) {
+    if (credentials) return json(response, 409, { error: '仅支持一个 QQ 机器人，请先退出当前账号。' })
+    const origin = header(request, 'origin')
+    if ((origin && origin !== `http://${request.headers.host}`) || !header(request, 'content-type')?.startsWith('application/json')) {
+      return json(response, 403, { error: '请通过管理页提交机器人配置。' })
+    }
+    let value: unknown
+    try {
+      value = JSON.parse((await rawBody(request)).toString('utf8'))
+    } catch {
+      return json(response, 400, { error: '机器人配置格式错误。' })
+    }
+    if (!value || typeof value !== 'object' || !('appId' in value) || typeof value.appId !== 'string' || !/^\d{1,32}$/.test(value.appId.trim())) {
+      return json(response, 400, { error: '请填写有效的 AppID。' })
+    }
+    const appId = value.appId.trim()
+    if (!('clientSecret' in value) || typeof value.clientSecret !== 'string' || !value.clientSecret.trim() || value.clientSecret.length > 512) {
+      return json(response, 400, { error: '请填写 AppSecret。' })
+    }
+    const clientSecret = value.clientSecret.trim()
+    const nextCredentials = { appId, clientSecret }
+    const nextApi = new QQApi(nextCredentials)
+    let account: CurrentUser
+    try {
+      account = await QQMessages.getCurrentUser(nextApi)
+      if (typeof account.id !== 'string' || !account.id || typeof account.username !== 'string') throw new Error('Invalid account')
+    } catch (error) {
+      const message = error instanceof QQApiError
+        ? `QQ 平台认证失败（${error.code ?? error.status}），请检查 AppID 和 AppSecret。`
+        : '暂时无法验证 QQ 机器人，请稍后重试。'
+      return json(response, 422, { error: message })
+    }
+    try {
+      await botConfig.save({ ...nextCredentials, account })
+      useBot(nextCredentials, nextApi, account)
+    } catch {
+      return json(response, 500, { error: '无法将机器人信息保存到 config，请检查目录写入权限。' })
+    }
+    return json(response, 200, { appId, username: account.username })
+  }
+
+  async function logout(response: ServerResponse) {
+    await botConfig.clear()
+    generation += 1
+    groupAgent.reset()
+    stopGateway?.()
+    stopGateway = undefined
+    credentials = undefined
+    api = undefined
+    receiveWebhook = undefined
+    gateway = 'stopped'
+    webhook = 'disabled'
+    latestAccount = null
+    accountError = undefined
+    checkedAt = new Date().toISOString()
+    messages.group.length = 0
+    messages.private.length = 0
+    json(response, 200, { loggedOut: true })
+  }
+
+  let stopGateway: (() => void) | undefined
+
+  function startEvents() {
+    receiveWebhook = credentials && (mode === 'webhook' || mode === 'both')
+      ? QQWebhook.receiver(credentials.clientSecret, onEvent)
+      : undefined
+    webhook = receiveWebhook ? 'waiting' : 'disabled'
+    gateway = 'stopped'
+    const activeGeneration = generation
+    if (api && (mode === 'websocket' || mode === 'both')) {
+      stopGateway = QQGateway.connect(api, onEvent, status => {
+        if (generation === activeGeneration) gateway = status
+      })
+    }
+  }
+
+  const scheduleController = new AbortController()
+  let dispatching = false
+  const scheduleTimer = setInterval(() => {
+    if (dispatching || scheduleController.signal.aborted || !api || !credentials) return
+    const currentApi = api
+    const currentApp = credentials.appId
+    const currentGeneration = generation
+    dispatching = true
+    void (async () => {
+      while (!scheduleController.signal.aborted && currentGeneration === generation) {
+        const job = schedules.claim(currentApp)
+        if (!job) break
+        const permission = new ConversationPermission(job.scope, currentApi, '', '', '', scheduleController.signal, () => currentGeneration === generation)
+        const bridge = new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'Circle Bot', avatar: latestAccount?.avatar }, message => appendMessage(job.scope.kind, message), undefined, true)
+        try {
+          await bridge.sendScheduled(job.content)
+          schedules.finish(job.ref, 'sent')
+        } catch (error) {
+          const detail = error instanceof QQApiError ? `QQ ${error.code ?? error.status}` : '发送失败'
+          schedules.finish(job.ref, 'failed', detail)
+          console.error(`定时消息 ${job.ref} ${detail}`)
+        }
+      }
+    })().catch(() => console.error('定时消息队列执行失败。')).finally(() => { dispatching = false })
+  }, 1000)
+  scheduleTimer.unref()
+
+  async function handleWebhook(request: IncomingMessage, response: ServerResponse) {
+    if (receiveWebhook) {
+        let body: Buffer
+        try {
+          body = await rawBody(request)
+        } catch {
+          return json(response, 413, { error: '无法读取回调内容' })
+        }
+        try {
+          const reply = receiveWebhook(body, header(request, 'x-signature-ed25519'), header(request, 'x-signature-timestamp'))
+          if ('op' in reply) webhook = 'receiving'
+          else if (webhook === 'waiting') webhook = 'verified'
+          return json(response, 200, reply)
+        } catch (error) {
+          if (error instanceof QQWebhookError) return json(response, error.status, { error: error.message })
+          throw error
+        }
+      }
+  }
+
+  function stop() {
+    clearInterval(scheduleTimer)
+    scheduleController.abort()
+    groupAgent.reset()
+    stopGateway?.()
+  }
+
+  return { appId: () => credentials?.appId, accountAvatar: () => latestAccount?.avatar, messages, getStatus, configure: configureBot, logout, startEvents, stop, webhookEnabled: () => !!receiveWebhook, handleWebhook }
+}
