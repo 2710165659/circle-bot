@@ -15,6 +15,7 @@ export interface AISettings {
   reasoning: 'off' | 'low' | 'medium' | 'high'
   timeoutSeconds: number
   parameters: Record<string, unknown>
+  multimodal?: boolean
   completionMode?: 'stream' | 'complete' | 'replay'
 }
 
@@ -53,6 +54,8 @@ export class AIConfig {
     const topP = input.topP
     const reasoning = input.reasoning ?? 'off'
     const completionMode = input.completionMode ?? 'stream'
+    const multimodal = input.multimodal ?? false
+    if (typeof multimodal !== 'boolean') throw new Error('多模态配置无效。')
     if (!['stream', 'complete', 'replay'].includes(String(completionMode))) throw new Error('模型响应模式无效。')
     if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 1_000_000) throw new Error('最大输出 tokens 需要是 1 到 1000000 的整数。')
     if (typeof timeoutSeconds !== 'number' || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600) throw new Error('超时需要是 1 到 600 秒的整数。')
@@ -70,11 +73,13 @@ export class AIConfig {
       'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'thinking', 'reasoning', 'reasoning_effort',
     ])
     if (Object.keys(parameters).some(key => reserved.has(key))) throw new Error('自定义参数包含受管理字段，请使用上方对应设置。')
+    const baseUrl = url.href.replace(/\/$/, '')
+    const savedKey = this.settings?.protocol === provider.id && this.settings.baseUrl === baseUrl ? this.settings.apiKey : ''
     return {
-      protocol: provider.id, baseUrl: url.href.replace(/\/$/, ''), model,
-      apiKey: input.apiKey.trim() || this.settings?.apiKey || '',
+      protocol: provider.id, baseUrl, model,
+      apiKey: input.apiKey.trim() || savedKey,
       maxTokens, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>,
-      completionMode: completionMode as AISettings['completionMode'],
+      completionMode: completionMode as AISettings['completionMode'], multimodal,
     }
   }
 

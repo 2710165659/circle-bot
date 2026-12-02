@@ -59,7 +59,7 @@
 .catalog-row { grid-template-columns: minmax(9rem, 1fr) 3fr; }
 .settings-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); padding-inline: 1.25rem; }
 .settings-table-heading { color: #48607e; font-size: .8125rem; font-weight: 650; }
-.settings-row.settings-table-heading { background: #edf3fc; border-radius: var(--radius-box) var(--radius-box) 0 0; }
+.settings-row.settings-table-heading { background: #d6e5fa; color: #25446e; border-radius: var(--radius-box) var(--radius-box) 0 0; }
 .group-options { display: flex; flex-wrap: wrap; gap: .5rem; }
 .group-option { display: inline-flex; min-height: 2rem; align-items: center; gap: .4rem; border: 1px solid var(--color-base-300); border-radius: .45rem; padding: .2rem .5rem; font-size: .8125rem; overflow-wrap: anywhere; cursor: pointer; }
 .group-option-active { background: #eaf2ff; border-color: #bed1f0; color: #164894; }

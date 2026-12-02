@@ -68,7 +68,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     }
     const saved = store.save({ appId: credentials.appId, kind, target: targetOpenId }, entry, 'received', message)
     if (saved.inserted) appendMessage(kind, entry)
-    return saved
+    return { ...saved, images }
   }
   function appendMessage(kind: ReceivedMessage['kind'], message: LiveMessage) {
     const entries = messages[kind]
@@ -94,7 +94,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     }
     const session = `${appId}:${received.kind}:${received.targetOpenId}`
     const matchedCommand = text.match(/^\/(new|compile|compact)$/)?.[1]
-    const commandName = (matchedCommand === 'compact' ? 'compile' : matchedCommand) as Command | undefined
+    const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as Command | undefined
     const groups = () => conversationConfig.groups(received.kind, received.targetOpenId)
     if (commandName && conversationConfig.commandEnabled(commandName, groups())) {
       void groupAgent.command(session, async (history, signal) => {
@@ -109,7 +109,9 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
         }
         let summary: string
         try {
-          summary = await generateReply(aiConfig.settings, [{ role: 'user', text: JSON.stringify(history), timestamp: Date.now() }], signal, undefined,
+          const transcript = history.map(({ role, text, timestamp }) => ({ role, text, timestamp }))
+          const input: typeof history = aiConfig.settings.multimodal ? history : [{ role: 'user', text: JSON.stringify(transcript), timestamp: Date.now() }]
+          summary = await generateReply(aiConfig.settings, input, signal, undefined,
             '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。')
           if (!summary.trim() || summary === '[[NO_REPLY]]') throw new Error('摘要为空。')
         } catch (error) {
@@ -141,7 +143,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       }
       const sent = new Map(bridge.sent.map(message => [message.ref, message.text]))
       return [...sent.values()]
-    })
+    }, saved.images.map(image => image.url))
   }
 
   let onEvent = QQEvents.receiver(handleMessage)

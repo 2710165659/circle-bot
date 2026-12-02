@@ -9,11 +9,12 @@ const members = z.array(z.string().trim().min(1).max(200))
 const userGroup = z.strictObject({ id, name: z.string().trim().min(1).max(100), groups: members, people: members })
 const prompt = z.string().max(32000)
 const access = z.record(z.string(), z.array(id))
-const commands = z.strictObject({ new: z.array(id), compile: z.array(id) })
+const commands = z.strictObject({ new: z.array(id), compact: z.array(id) })
+const savedCommands = z.union([commands, z.strictObject({ new: z.array(id), compile: z.array(id) }).transform(value => ({ new: value.new, compact: value.compile }))])
 const schema = z.strictObject({ groups: z.array(userGroup), prompts: z.record(id, prompt.nullable()), commands, tools: access })
 const patchSchema = schema.partial().extend({ expectedGroups: z.array(userGroup).optional() })
 const assignment = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('command'), key: z.enum(['new', 'compile']), groupId: id, checked: z.boolean() }),
+  z.strictObject({ kind: z.literal('command'), key: z.enum(['new', 'compact']), groupId: id, checked: z.boolean() }),
   z.strictObject({ kind: z.literal('tool'), key: z.string().regex(/^(mcp|skill):.{1,2048}$/), groupId: id, checked: z.boolean() }),
 ])
 const legacySettings = z.object({ prompt, commands: z.object({ new: z.boolean(), compact: z.boolean() }) })
@@ -50,7 +51,7 @@ export class ConversationConfig {
       { id: 'private', name: fallbackNames.private, groups: [], people: [] },
     ],
     prompts: { group: groupPrompt, private: identity },
-    commands: { new: [...defaultIds], compile: [...defaultIds] },
+    commands: { new: [...defaultIds], compact: [...defaultIds] },
     tools: {},
   }
 
@@ -60,14 +61,14 @@ export class ConversationConfig {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
       if (saved.version === 2) {
         const { version, ...settings } = saved
-        this.settings = schema.parse(settings)
+        this.settings = schema.extend({ commands: savedCommands }).parse(settings)
         this.settings.groups = normalizeGroups(this.settings.groups, false)
       } else {
         const legacy = legacySchema.parse(saved)
         this.settings.prompts = { group: legacy.group.prompt, private: legacy.private.prompt }
         this.settings.commands = {
           new: defaultIds.filter(kind => legacy[kind].commands.new),
-          compile: defaultIds.filter(kind => legacy[kind].commands.compact),
+          compact: defaultIds.filter(kind => legacy[kind].commands.compact),
         }
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
@@ -90,14 +91,14 @@ export class ConversationConfig {
     if (!defaultIds.every(id => ids.has(id))) throw new Error('请保留两个默认用户组。')
     const active = (values: string[]) => [...new Set(values.filter(id => ids.has(id)))]
     settings.prompts = Object.fromEntries(Object.entries(settings.prompts).filter(([id]) => ids.has(id)))
-    settings.commands = { new: active(settings.commands.new), compile: active(settings.commands.compile) }
+    settings.commands = { new: active(settings.commands.new), compact: active(settings.commands.compact) }
     settings.tools = Object.fromEntries(Object.entries(settings.tools).map(([key, groups]) => [key, active(groups)]))
     const priorIds = new Set(this.settings.groups.map(group => group.id))
     const added = settings.groups.filter(group => !priorIds.has(group.id)).map(group => group.id)
     if (added.length) {
       const enabledTools = await availableTools?.() ?? Object.keys(settings.tools)
       for (const key of enabledTools) settings.tools[key] = active([...(settings.tools[key] ?? []), ...added])
-      for (const command of ['new', 'compile'] as const) settings.commands[command] = active([...settings.commands[command], ...added])
+      for (const command of ['new', 'compact'] as const) settings.commands[command] = active([...settings.commands[command], ...added])
       for (const groupId of added) {
         if (!Object.hasOwn(settings.prompts, groupId)) settings.prompts[groupId] = null
       }

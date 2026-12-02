@@ -162,14 +162,25 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
         } catch { return json(response, 400, { error: 'MCP 配置或工具发现失败，请检查地址与认证信息。' }) }
       })
       if (url.pathname === '/api/bots') return serialize(() => bot.configure(request, response))
-      if (url.pathname === '/api/ai') return serialize(async () => {
-        if (aiConfig.settings) return json(response, 409, { error: '仅允许一个 AI 接入，请先删除现有条目。' })
+      if (url.pathname === '/api/ai' || url.pathname === '/api/ai/edit') return serialize(async () => {
+        const editing = url.pathname === '/api/ai/edit'
+        if (editing && !aiConfig.settings) return json(response, 404, { error: '请先添加模型。' })
+        if (!editing && aiConfig.settings) return json(response, 409, { error: '仅允许一个 AI 接入，可编辑现有条目。' })
         let body: unknown
         try { body = JSON.parse((await rawBody(request)).toString('utf8')) } catch { return json(response, 400, { error: 'AI 配置格式错误。' }) }
         let settings
         try { settings = aiConfig.parse(body) } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'AI 配置格式错误。' }) }
         await aiConfig.save(settings)
-        groupAgent.reset()
+        if (!editing) groupAgent.reset()
+        return json(response, 200, { entry: aiConfig.publicSettings() })
+      })
+      if (url.pathname === '/api/ai/multimodal') return serialize(async () => {
+        if (!aiConfig.settings) return json(response, 404, { error: '请先添加模型。' })
+        let enabled: unknown
+        try { enabled = JSON.parse((await rawBody(request)).toString('utf8'))?.enabled }
+        catch { return json(response, 400, { error: '多模态配置无效。' }) }
+        if (typeof enabled !== 'boolean') return json(response, 400, { error: '多模态配置无效。' })
+        await aiConfig.save({ ...aiConfig.settings, multimodal: enabled })
         return json(response, 200, { entry: aiConfig.publicSettings() })
       })
       if (url.pathname === '/api/ai/delete') return serialize(async () => {

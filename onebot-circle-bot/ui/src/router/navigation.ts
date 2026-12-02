@@ -1,5 +1,5 @@
 export const labels = {
-  status: '状态', messages: '消息管理', ai: '模型', mcp: 'MCP', skill: 'Skill', groups: '用户组',
+  status: '状态', messages: '对话记录', ai: '模型', mcp: 'MCP', skill: 'Skill', groups: '用户组',
   prompts: '提示词', commands: '全局指令', tools: '可用工具',
 }
 export type Page = keyof typeof labels

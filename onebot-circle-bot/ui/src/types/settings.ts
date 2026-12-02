@@ -1,5 +1,5 @@
 export interface UserGroup { id: string; name: string; groups: string[]; people: string[] }
-export type Command = 'new' | 'compile'
+export type Command = 'new' | 'compact'
 export interface ReplySettings {
   groups: UserGroup[]
   prompts: Record<string, string | null>

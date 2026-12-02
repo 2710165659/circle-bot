@@ -6,7 +6,7 @@ import { useGroupAssignments } from '../composables/useGroupAssignments.js'
 
 const { settings, error } = useReplySettings()
 const { saving, update } = useGroupAssignments(settings, 'command')
-const commands = [{ id: 'new', description: '开启新对话' }, { id: 'compile', description: '压缩当前对话' }] as const
+const commands = [{ id: 'new', description: '开启新对话' }, { id: 'compact', description: '压缩当前对话' }] as const
 </script>
 
 <template>

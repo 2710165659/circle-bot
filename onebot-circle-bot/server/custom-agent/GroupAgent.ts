@@ -8,23 +8,27 @@ import { streamSimple as streamGemini } from '@earendil-works/pi-ai/api/google-g
 import { aiProvider } from '../../shared/AIProviders.js'
 import type { AISettings } from './AIConfig.js'
 import { completionFetch } from './completionFetch.js'
+import { loadConversationImages } from './conversationImages.js'
+import type { ConversationImages } from './conversationImages.js'
 
 export interface ChatEntry {
   role: 'user' | 'assistant'
   text: string
   timestamp: number
+  imageUrls?: string[]
 }
 
 export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = ''): Promise<string> {
   const provider = aiProvider(settings.protocol)
   const model: Model<typeof provider.api> = {
     id: settings.model, name: settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
-    reasoning: settings.reasoning !== 'off', input: ['text'], contextWindow: 128_000, maxTokens: settings.maxTokens,
+    reasoning: settings.reasoning !== 'off', input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: 128_000, maxTokens: settings.maxTokens,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     headers: provider.id === 'xiaomi' && settings.apiKey ? { 'api-key': settings.apiKey } : undefined,
   }
-  const messages: Message[] = history.map(entry => entry.role === 'user'
-    ? { role: 'user', content: entry.text, timestamp: entry.timestamp }
+  const images = settings.multimodal ? await loadConversationImages(history, signal) : undefined
+  const messages: Message[] = history.map((entry, index) => entry.role === 'user'
+    ? { role: 'user', content: userContent(entry.text, images?.get(index)), timestamp: entry.timestamp }
     : {
         role: 'assistant', content: [{ type: 'text', text: entry.text }], timestamp: entry.timestamp,
         api: model.api, provider: model.provider, model: model.id, stopReason: 'stop',
@@ -67,9 +71,16 @@ export async function generateReply(settings: AISettings, history: readonly Chat
   return text
 }
 
+function userContent(text: string, attachments?: ConversationImages) {
+  if (!attachments) return text
+  const description = attachments.unreadable ? `${text}\n[有图片附件下载失败或格式不受支持]` : text
+  return attachments.images.length ? [{ type: 'text' as const, text: description }, ...attachments.images] : description
+}
+
 interface PendingMessage {
   text: string
   timestamp: number
+  imageUrls?: string[]
   run: (history: ChatEntry[], signal: AbortSignal) => Promise<string[]>
 }
 
@@ -95,8 +106,8 @@ export class GroupAgent {
     this.error = null
   }
 
-  enqueue(group: string, text: string, run: PendingMessage['run']): Promise<void> {
-    return this.schedule(group, { text, timestamp: Date.now(), run })
+  enqueue(group: string, text: string, run: PendingMessage['run'], imageUrls?: string[]): Promise<void> {
+    return this.schedule(group, { text, timestamp: Date.now(), run, imageUrls })
   }
 
   command(group: string, command: PendingCommand['command']): Promise<void> {
@@ -129,7 +140,7 @@ export class GroupAgent {
           }
           const commandIndex = session.pending.findIndex(work => 'command' in work)
           const batch = session.pending.splice(0, commandIndex < 0 ? session.pending.length : commandIndex) as PendingMessage[]
-          session.history.push(...batch.map(({ text, timestamp }) => ({ role: 'user' as const, text, timestamp })))
+          session.history.push(...batch.map(({ text, timestamp, imageUrls }) => ({ role: 'user' as const, text, timestamp, imageUrls })))
           const sent = await batch.at(-1)!.run([...session.history], signal)
           if (signal.aborted) return
           session.history.push(...sent.filter(Boolean).map(text => ({ role: 'assistant' as const, text, timestamp: Date.now() })))
