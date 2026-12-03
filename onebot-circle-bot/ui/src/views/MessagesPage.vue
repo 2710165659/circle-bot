@@ -1,81 +1,64 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { LiveMessage } from '../../../shared/LiveMessage.js'
-import { cachedAvatar } from '../utils/avatarCache.js'
-import { errorText, request } from '../api/request.js'
-const entries = ref<LiveMessage[]>([])
-const kind = defineModel<'group' | 'private'>('kind', { required: true })
-const loading = ref(true)
-const error = ref('')
-const log = ref<HTMLElement>()
-const avatars = ref<Record<string, string>>({})
-const broken = ref<Record<string, boolean>>({})
-const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hour12: false })
-let following = true
-let requestId = 0
-let running = false
-let timer: ReturnType<typeof setInterval>
+import { computed } from 'vue'
+import type { ConversationContact } from '../../../shared/ConversationContact.js'
+import ContactAvatar from '../components/groups/ContactAvatar.vue'
+import ChatMessage from '../components/history/ChatMessage.vue'
+import { useConversationHistory } from '../composables/useConversationHistory.js'
 
-function avatarKey(message: LiveMessage) {
-  return message.sender ? `account:${message.sender}` : `avatar:${message.avatar ?? ''}`
+const kind = defineModel<'group' | 'private'>('kind', { required: true })
+const { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier } = useConversationHistory()
+const visible = computed(() => contacts.value.filter(contact => contact.kind === kind.value))
+const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+function name(contact: ConversationContact) {
+  return contact.fallbackName ? contact.kind === 'group' ? '未命名群聊' : '未命名私聊' : contact.name
 }
-function date(value: string) {
-  const stamp = Date.parse(value)
-  return Number.isFinite(stamp) ? time.format(stamp) : '—'
+function time(contact: ConversationContact) {
+  const stamp = Date.parse(contact.timestamp ?? '')
+  return Number.isFinite(stamp) ? date.format(stamp) : ''
 }
-function scroll() { if (following && log.value) log.value.scrollTop = log.value.scrollHeight }
-function trackScroll() {
-  if (log.value) following = log.value.scrollHeight - log.value.scrollTop - log.value.clientHeight < 36
+function switchKind(value: 'group' | 'private') {
+  if (kind.value === value) return
+  kind.value = value
+  selected.value = undefined
 }
-async function load() {
-  const id = ++requestId
-  running = true
-  try {
-    const { messages } = await request<{ messages: LiveMessage[] }>(`/api/messages?kind=${kind.value}`)
-    if (id !== requestId) return
-    entries.value = messages
-    error.value = ''
-    for (const message of messages) {
-      const key = avatarKey(message)
-      if (!avatars.value[key]) void cachedAvatar(key, message.avatar).then(url => { if (url) avatars.value[key] = url })
-    }
-    await nextTick()
-    scroll()
-  } catch (cause) { if (id === requestId) error.value = errorText(cause) }
-  finally { if (id === requestId) { running = false; loading.value = false } }
-}
-watch(kind, () => { entries.value = []; loading.value = true; following = true; void load() })
-onMounted(() => { void load(); timer = setInterval(() => { if (!document.hidden && !running) void load() }, 4000) })
-onUnmounted(() => { requestId++; clearInterval(timer) })
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col gap-4">
-    <section class="card flex min-h-0 flex-1 flex-col border border-base-300 bg-base-100" aria-label="实时消息">
-    <header class="flex items-center justify-between gap-3 border-b border-base-300 px-4 py-2">
-      <div class="tabs tabs-box" aria-label="会话类型">
-        <button v-for="option in [{ key: 'group', label: '群聊' }, { key: 'private', label: '私聊' }] as const" :key="option.key" class="tab" :class="{ 'tab-active': kind === option.key }" :aria-pressed="kind === option.key" @click="kind = option.key">{{ option.label }}</button>
+  <section class="chat-workspace" :class="{ 'chat-is-open': selected }" aria-label="会话与消息">
+    <aside class="chat-sidebar" aria-label="会话列表">
+      <div class="border-b border-base-300 p-3">
+        <div class="tabs tabs-box" aria-label="会话类型">
+          <button v-for="option in [{ value: 'group', label: '群聊' }, { value: 'private', label: '私聊' }] as const" :key="option.value" type="button" class="tab" :class="{ 'tab-active': kind === option.value }" :aria-pressed="kind === option.value" @click="switchKind(option.value)">{{ option.label }}</button>
+        </div>
       </div>
-      <span class="text-sm text-base-content/65">{{ entries.length }} 条</span>
-    </header>
-    <div ref="log" tabindex="0" class="min-h-0 flex-1 overflow-y-auto" aria-label="消息日志" @scroll="trackScroll">
-      <p v-if="!entries.length" class="p-10 text-center text-base-content/65" role="status">{{ error || (loading ? '正在读取消息' : kind === 'group' ? '暂无群聊消息' : '暂无私聊消息') }}</p>
-      <ul v-else class="divide-y divide-base-300/60 p-2 sm:p-3">
-        <li v-for="message in entries" :key="`${message.conversation}:${message.id}`" class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 px-2 py-2 text-sm sm:grid-cols-[9rem_auto_minmax(0,1fr)]" :title="kind === 'group' ? `群 OpenID ${message.conversation}\n用户 OpenID ${message.sender}` : `用户 OpenID ${message.sender}`">
-          <time :datetime="message.timestamp" class="message-time col-start-2 row-start-1 text-xs text-base-content/60 sm:col-start-1">{{ date(message.timestamp) }}</time>
-          <div class="message-avatar col-start-1 row-start-1 bg-base-300 text-xs sm:col-start-2"><img v-if="avatars[avatarKey(message)]" :src="avatars[avatarKey(message)]" alt="" @error="delete avatars[avatarKey(message)]"><span v-else>{{ message.nickname.slice(0,1) }}</span></div>
-          <div class="col-start-2 row-start-2 grid min-w-0 grid-cols-[fit-content(45%)_minmax(0,1fr)] wrap-anywhere leading-6 sm:col-start-3 sm:row-start-1">
-            <strong :title="message.sender">{{ message.nickname }}<template v-if="message.sender">（{{ message.sender.length > 12 ? `${message.sender.slice(0,6)}…${message.sender.slice(-4)}` : message.sender }}）</template>：</strong>
-            <div class="min-w-0">
-              <p class="whitespace-pre-wrap">{{ message.images.length ? message.text.replace(/<faceType=\d+(?:,[^<>]*)?>/g, '').trim() : message.text || '此消息无可预览的文本或图片。' }}</p>
-              <a v-for="file in message.images" :key="file.url" :href="file.url" class="mt-1 block w-fit text-primary" target="_blank" rel="noopener noreferrer">
-                <img v-if="!broken[file.url]" :src="file.url" :alt="file.label" class="max-h-48 max-w-full rounded-box" loading="lazy" @load="scroll" @error="broken[file.url] = true; scroll()"><span v-else>打开图片 · {{ file.label }}</span>
-              </a>
-            </div>
-          </div>
+      <p v-if="contactsError" class="p-4 text-sm text-error" role="alert">{{ contactsError }}</p>
+      <p v-else-if="!visible.length" class="p-5 text-sm text-base-content/70">{{ loading ? '正在加载会话…' : kind === 'group' ? '暂无群聊记录' : '暂无私聊记录' }}</p>
+      <ul v-else class="min-h-0 flex-1 overflow-y-auto p-2">
+        <li v-for="contact in visible" :key="contact.id">
+          <button type="button" class="chat-contact" :aria-pressed="selected?.id === contact.id" @click="selected = contact">
+            <ContactAvatar :contact="{ ...contact, name: name(contact) }" />
+            <span class="min-w-0">
+              <strong class="block truncate text-sm" :title="name(contact)">{{ name(contact) }}</strong>
+              <span v-if="contact.fallbackName && contact.kind === 'group' && contact.lastSender && !/^[\da-f]{32,}$/i.test(contact.lastSender)" class="block truncate text-xs text-base-content/70">最近发言：{{ contact.lastSender }}</span>
+              <time v-if="contact.timestamp" :datetime="contact.timestamp" class="block text-xs text-base-content/65">{{ time(contact) }}</time>
+            </span>
+          </button>
         </li>
       </ul>
+    </aside>
+    <div class="chat-main">
+      <template v-if="selected">
+        <header class="flex min-h-14 shrink-0 items-center gap-3 border-b border-base-300 bg-base-100 px-4">
+          <button type="button" class="btn btn-ghost btn-sm sm:hidden" @click="selected = undefined">返回</button>
+          <h2 class="min-w-0 truncate font-semibold" :title="name(selected)">{{ name(selected) }}</h2>
+        </header>
+        <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6" aria-label="消息列表" tabindex="0">
+          <p v-if="messageError" class="mb-3 text-sm text-error" role="alert">{{ messageError }}</p>
+          <div v-if="before" class="mb-4 text-center"><button type="button" class="btn btn-sm" :disabled="paging" @click="earlier">查看更早消息</button></div>
+          <ul class="space-y-5"><ChatMessage v-for="message in messages" :key="message.id" :message="message" /></ul>
+        </div>
+      </template>
+      <p v-else class="m-auto p-5 text-sm text-base-content/70">选择一个会话查看记录</p>
     </div>
-    </section>
-  </div>
+  </section>
 </template>

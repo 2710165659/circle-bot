@@ -78,6 +78,7 @@ export class QQBridge {
     const images = type === 1 && remote ? [{ url: source, label: fileName || label }] : []
     return { ok: true, ref: this.remember(sent, `[${label}] ${fileName}`, images, {
       attachments: [{ filename: fileName, content_type: type === 1 ? 'image' : 'file', url: remote ? source : undefined }],
+      message_reference: quote,
     }) }
   }
 

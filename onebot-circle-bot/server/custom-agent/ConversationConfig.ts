@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { z } from 'zod'
 import { writeConfig } from './writeConfig.js'
 import { fallbackNames, isFallback } from '../../shared/ConversationContact.js'
+import { defaultPrompts } from '../../shared/defaultPrompts.js'
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)
 const members = z.array(z.string().trim().min(1).max(200))
@@ -21,8 +22,8 @@ const legacySettings = z.object({ prompt, commands: z.object({ new: z.boolean(),
 const legacySchema = z.object({ group: legacySettings, private: legacySettings })
 export type Command = keyof z.infer<typeof commands>
 
-const identity = '你是 Circle Bot，可使用已授权的 QQ 工具回复。'
-const groupPrompt = `${identity}按需回复，未提及你时可以保持安静。`
+const formerIdentity = '你是 Circle Bot，可使用已授权的 QQ 工具回复。'
+const formerPrompts = { group: `${formerIdentity}按需回复，未提及你时可以保持安静。`, private: formerIdentity }
 const defaultIds = ['group', 'private'] as const
 
 function normalizeGroups(groups: z.infer<typeof userGroup>[], strict: boolean) {
@@ -50,7 +51,7 @@ export class ConversationConfig {
       { id: 'group', name: fallbackNames.group, groups: [], people: [] },
       { id: 'private', name: fallbackNames.private, groups: [], people: [] },
     ],
-    prompts: { group: groupPrompt, private: identity },
+    prompts: { ...defaultPrompts },
     commands: { new: [...defaultIds], compact: [...defaultIds] },
     tools: {},
   }
@@ -69,6 +70,11 @@ export class ConversationConfig {
         this.settings.commands = {
           new: defaultIds.filter(kind => legacy[kind].commands.new),
           compact: defaultIds.filter(kind => legacy[kind].commands.compact),
+        }
+      }
+      for (const kind of defaultIds) {
+        if (!Object.hasOwn(this.settings.prompts, kind) || this.settings.prompts[kind] === formerPrompts[kind]) {
+          this.settings.prompts[kind] = defaultPrompts[kind]
         }
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
@@ -100,7 +106,7 @@ export class ConversationConfig {
       for (const key of enabledTools) settings.tools[key] = active([...(settings.tools[key] ?? []), ...added])
       for (const command of ['new', 'compact'] as const) settings.commands[command] = active([...settings.commands[command], ...added])
       for (const groupId of added) {
-        if (!Object.hasOwn(settings.prompts, groupId)) settings.prompts[groupId] = null
+        if (!Object.hasOwn(settings.prompts, groupId)) settings.prompts[groupId] = settings.prompts.private ?? defaultPrompts.private
       }
     }
     await this.write(settings)

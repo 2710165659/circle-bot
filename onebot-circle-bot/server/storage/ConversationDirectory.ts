@@ -22,7 +22,7 @@ export class ConversationDirectory {
   list(appId: string): ConversationContact[] {
     const rows = this.db.prepare(`
       WITH history AS (
-        SELECT kind, target, nickname, timestamp, row_id,
+        SELECT kind, target, nickname, timestamp, time_ms, row_id,
           CASE kind WHEN 'group' THEN COALESCE(
             NULLIF(TRIM(json_extract(raw, '$.group_name')), ''), NULLIF(TRIM(json_extract(raw, '$.group.name')), '')
           ) ELSE NULLIF(NULLIF(nickname, '未提供昵称'), '') END AS name,
@@ -31,15 +31,15 @@ export class ConversationDirectory {
           ) ELSE avatar END AS avatar
         FROM messages WHERE app_id=? AND direction='received' AND COALESCE(json_extract(raw, '$.author.bot'), 0)=0
       ), contacts AS (
-        SELECT kind, target, nickname, timestamp,
+        SELECT kind, target, nickname, timestamp, time_ms,
           FIRST_VALUE(name) OVER (PARTITION BY kind,target ORDER BY name IS NULL,row_id DESC) AS name,
           FIRST_VALUE(avatar) OVER (PARTITION BY kind,target ORDER BY avatar IS NULL,row_id DESC) AS avatar,
-          ROW_NUMBER() OVER (PARTITION BY kind,target ORDER BY row_id DESC) AS most_recent
+          ROW_NUMBER() OVER (PARTITION BY kind,target ORDER BY time_ms DESC,row_id DESC) AS most_recent
         FROM history
       )
       SELECT c.kind, c.target AS id, COALESCE(l.name,c.name) AS name, c.avatar, c.timestamp, c.nickname AS lastSender
       FROM contacts c LEFT JOIN conversation_labels l ON l.app_id=? AND l.kind=c.kind AND l.target=c.target
-      WHERE c.most_recent=1 ORDER BY c.timestamp DESC, c.kind, c.target
+      WHERE c.most_recent=1 ORDER BY c.time_ms DESC, c.kind, c.target
     `).all(appId, appId) as unknown as ContactRow[]
     return rows.map(({ id, kind, name, avatar, timestamp, lastSender }) => ({
       id, kind, name: name || `${kind === 'group' ? '群聊' : '私聊'} · ${id.slice(-6)}`,

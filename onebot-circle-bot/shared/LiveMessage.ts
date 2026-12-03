@@ -8,3 +8,11 @@ export interface LiveMessage {
   timestamp: string
   images: { url: string; label: string }[]
 }
+export interface HistoryAttachment { name: string; url?: string; size?: number; image: boolean }
+export interface HistoryQuote { author?: string; text?: string }
+export interface HistoryMessage extends LiveMessage {
+  direction: 'received' | 'sent'
+  attachments: HistoryAttachment[]
+  quote?: HistoryQuote
+  recalled: boolean
+}

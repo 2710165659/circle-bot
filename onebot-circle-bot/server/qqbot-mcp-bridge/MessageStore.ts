@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { LiveMessage } from '../../shared/LiveMessage.js'
+import { historyMessage, messageReferences, quoteReference } from '../storage/historyMessage.js'
 
 export interface ConversationScope {
   appId: string
@@ -82,6 +83,42 @@ export class MessageStore {
       const { ref, direction, raw, recalled, ...message } = this.decode(row)
       return message
     })
+  }
+
+  hasAvatar(appId: string, url: string) {
+    return !!this.db.prepare('SELECT 1 FROM messages WHERE app_id=? AND avatar=? LIMIT 1').get(appId, url)
+  }
+
+  history(scope: ConversationScope, before?: string) {
+    const args: (string | number)[] = [scope.appId, scope.kind, scope.target]
+    const earlier = before ? 'AND row_id < COALESCE((SELECT row_id FROM messages WHERE app_id=? AND kind=? AND target=? AND platform_id=?), 0)' : ''
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? ${earlier} ORDER BY row_id DESC LIMIT 101`)
+      .all(...args, ...(before ? [...args, before] : [])).map(row => this.decode(row))
+    const page = rows.slice(0, 100)
+    const references = new Map<string, StoredMessage>()
+    for (const message of page) for (const ref of messageReferences(message)) references.set(ref, message)
+    const unresolved = new Set(page.map(quoteReference).filter((ref): ref is string => !!ref && !references.has(ref)))
+    if (unresolved.size) {
+      const query = this.db.prepare(`SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? AND (
+        platform_id=? OR json_extract(raw,'$.ext_info.ref_idx')=? OR EXISTS (
+          SELECT 1 FROM json_each(raw,'$.message_scene.ext') AS ext
+          WHERE (ext.type='text' AND ext.value=?) OR (ext.type='object' AND json_extract(ext.value,'$.msg_idx')=?)
+        )) ORDER BY row_id DESC LIMIT 1`)
+      for (const ref of unresolved) {
+        const row = query.get(...args, ref, ref, `msg_idx=${ref}`, ref)
+        if (row) references.set(ref, this.decode(row))
+      }
+    }
+    const names = new Map<string, string | undefined>()
+    const nameOf = (id: string) => {
+      if (!names.has(id)) {
+        const row = this.db.prepare(`SELECT nickname FROM messages WHERE app_id=? AND kind=? AND target=? AND nickname NOT IN ('', '未提供昵称')
+          AND (sender=? OR json_extract(raw,'$.author.id')=?) ORDER BY row_id DESC LIMIT 1`).get(...args, id, id)
+        names.set(id, row?.nickname as string | undefined)
+      }
+      return names.get(id)
+    }
+    return { messages: page.reverse().map(item => historyMessage(item, references, nameOf)), before: rows.length > 100 ? page[0].id : undefined }
   }
 
   find(scope: ConversationScope, ref: string): StoredMessage {

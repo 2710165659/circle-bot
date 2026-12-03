@@ -10,6 +10,7 @@ import { qqTools } from '../qqbot-mcp-bridge/tools.js'
 import { connectRemote, listTools } from '../qqbot-mcp-bridge/MCPRuntime.js'
 import { mcpToolKey } from '../qqbot-mcp-bridge/MCPConfig.js'
 import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
+import type { MessageStore } from '../qqbot-mcp-bridge/MessageStore.js'
 import type { BotConfig } from '../config/BotConfig.js'
 import type { ConversationDirectory } from '../storage/ConversationDirectory.js'
 import type { createBot } from '../services/bot.js'
@@ -28,9 +29,10 @@ interface Dependencies {
   groupAgent: GroupAgent
   mcpConfig: MCPConfig
   skillLibrary: SkillLibrary
+  store: MessageStore
 }
 
-export function createManagementServer({ assets, aiConfig, bot, botConfig, conversationConfig, directory, groupAgent, mcpConfig, skillLibrary }: Dependencies) {
+export function createManagementServer({ assets, aiConfig, bot, botConfig, conversationConfig, directory, groupAgent, mcpConfig, skillLibrary, store }: Dependencies) {
   let mutation: Promise<unknown> = Promise.resolve()
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -53,7 +55,7 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
         const appId = bot.appId()
         const known = source && (source === bot.accountAvatar()
           || Object.values(bot.messages).some(entries => entries.some(entry => entry.avatar === source))
-          || (appId && directory.list(appId).some(contact => contact.avatar === source)))
+          || (appId && (store.hasAvatar(appId, source) || directory.list(appId).some(contact => contact.avatar === source))))
         if (!known) return json(response, 404, { error: '头像不存在。' })
         const image = await fetch(source, { signal: AbortSignal.timeout(12_000) })
         const type = image.headers.get('content-type') ?? ''
@@ -87,6 +89,9 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
       if (url.pathname === '/api/messages') {
         const kind = url.searchParams.get('kind')
         if (kind !== 'group' && kind !== 'private') return json(response, 400, { error: '请选择会话类型' })
+        const target = url.searchParams.get('target')
+        const appId = bot.appId()
+        if (target) return json(response, 200, appId ? store.history({ appId, kind, target }, url.searchParams.get('before') ?? undefined) : { messages: [] })
         return json(response, 200, { messages: bot.messages[kind] })
       }
       const asset = assets.get(url.pathname)

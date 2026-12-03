@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import NavIcon from '../components/NavIcon.vue'
-import { labels, sections, sectionTitle, standalone } from '../router/navigation.js'
+import { labels, navigation, sectionTitle } from '../router/navigation.js'
 import type { Page } from '../router/navigation.js'
 
 defineProps<{ page: Page; account?: string; avatar?: string }>()
@@ -29,10 +29,10 @@ const drawer = defineModel<boolean>({ required: true })
         <a href="#status" class="console-brand" @click="drawer = false"><span class="console-mark"><NavIcon name="logo" /></span>Circle Bot</a>
         <nav aria-label="主导航">
           <ul class="menu console-menu w-full gap-1 p-0">
-            <li v-for="item in standalone" :key="item.page"><a :id="`nav-${item.page}`" :href="`#${item.page}`" :class="{ 'menu-active': page === item.page }" :aria-current="page === item.page ? 'page' : undefined" @click="drawer = false"><NavIcon :name="item.icon" />{{ labels[item.page] }}</a></li>
-            <li v-for="section in sections" :key="section.title">
-              <details open><summary><NavIcon :name="section.icon" />{{ section.title }}</summary>
-                <ul><li v-for="item in section.pages" :key="item"><a :id="`nav-${item}`" :href="`#${item}`" :class="{ 'menu-active': page === item }" :aria-current="page === item ? 'page' : undefined" @click="drawer = false">{{ labels[item] }}</a></li></ul>
+            <li v-for="entry in navigation" :key="entry.icon">
+              <a v-if="'page' in entry" :id="`nav-${entry.page}`" :href="`#${entry.page}`" :class="{ 'menu-active': page === entry.page }" :aria-current="page === entry.page ? 'page' : undefined" @click="drawer = false"><NavIcon :name="entry.icon" />{{ labels[entry.page] }}</a>
+              <details v-else open><summary><NavIcon :name="entry.icon" />{{ entry.title }}</summary>
+                <ul><li v-for="item in entry.pages" :key="item"><a :id="`nav-${item}`" :href="`#${item}`" :class="{ 'menu-active': page === item }" :aria-current="page === item ? 'page' : undefined" @click="drawer = false">{{ labels[item] }}</a></li></ul>
               </details>
             </li>
           </ul>

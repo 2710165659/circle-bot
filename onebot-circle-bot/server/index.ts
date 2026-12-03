@@ -42,7 +42,7 @@ const botConfig = new BotConfig()
 await botConfig.load()
 const directory = new ConversationDirectory(store.db)
 const bot = createBot({ botConfig, aiConfig, conversationConfig, groupAgent, mcpConfig, schedules, store, mode: mode as EventMode })
-const server = createManagementServer({ assets, aiConfig, bot, botConfig, conversationConfig, directory, groupAgent, mcpConfig, skillLibrary })
+const server = createManagementServer({ assets, aiConfig, bot, botConfig, conversationConfig, directory, groupAgent, mcpConfig, skillLibrary, store })
 
 server.listen(port, '127.0.0.1', () => {
   bot.startEvents()

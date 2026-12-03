@@ -3,9 +3,11 @@ export const labels = {
   prompts: '提示词', commands: '全局指令', tools: '可用工具',
 }
 export type Page = keyof typeof labels
-export const standalone = [{ page: 'status', icon: 'status' }, { page: 'messages', icon: 'messages' }] as const
-export const sections = [
-  { title: 'AI 配置', icon: 'ai', pages: ['ai', 'mcp', 'skill', 'groups'] },
+export const navigation = [
+  { page: 'status', icon: 'status' },
+  { page: 'messages', icon: 'messages' },
+  { title: 'AI 配置', icon: 'ai', pages: ['ai', 'mcp', 'skill'] },
+  { page: 'groups', icon: 'groups' },
   { title: '个性化回复', icon: 'replies', pages: ['prompts', 'commands', 'tools'] },
 ] as const
 
@@ -15,5 +17,5 @@ export function currentPage(): Page {
 }
 
 export function sectionTitle(page: Page) {
-  return sections.find(section => section.pages.some(item => item === page))?.title
+  for (const item of navigation) if ('pages' in item && item.pages.some(child => child === page)) return item.title
 }
