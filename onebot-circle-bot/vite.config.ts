@@ -1,14 +1,24 @@
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
+const projectRoot = fileURLToPath(new URL('.', import.meta.url))
+
+export default defineConfig(({ mode }) => ({
   root: fileURLToPath(new URL('./ui', import.meta.url)),
   plugins: [vue(), tailwindcss()],
+  server: {
+    host: '127.0.0.1',
+    strictPort: true,
+    fs: { allow: ['ui', 'shared', 'node_modules'].map(directory => fileURLToPath(new URL(directory, import.meta.url))) },
+    proxy: {
+      '/api': `http://127.0.0.1:${loadEnv(mode, projectRoot, 'CIRCLE_').CIRCLE_UI_PORT ?? 3000}`,
+    },
+  },
   build: {
     outDir: '../dist/web',
     emptyOutDir: true,
     rollupOptions: { output: { entryFileNames: 'assets/console.js', assetFileNames: 'assets/console[extname]' } },
   },
-})
+}))

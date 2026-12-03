@@ -19,7 +19,7 @@ if (!modes.includes(mode)) throw new Error('Invalid CIRCLE_QQ_EVENTS')
 const port = Number(process.env.CIRCLE_UI_PORT ?? 3000)
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid CIRCLE_UI_PORT')
 
-const assets = await loadWebAssets()
+const assets = process.argv.includes('--dev') ? new Map() : await loadWebAssets()
 
 const conversationConfig = new ConversationConfig()
 const store = new MessageStore()
