@@ -2,8 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { LiveMessage } from '../../shared/LiveMessage.js'
-import { historyMessage, messageReferences, quoteReference } from '../storage/historyMessage.js'
+import type { HistoryMessage, LiveMessage } from '../../shared/LiveMessage.js'
+import { historyMessage, messageAttachments, messageReferences, modelQuote, quotePreview, quoteReference } from '../storage/historyMessage.js'
+import { TrajectoryStore } from '../storage/TrajectoryStore.js'
 
 export interface ConversationScope {
   appId: string
@@ -30,6 +31,7 @@ export interface HistoryQuery {
 
 export class MessageStore {
   readonly db: DatabaseSync
+  readonly trajectory: TrajectoryStore
 
   constructor(directory = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'db')) {
     mkdirSync(directory, { recursive: true })
@@ -57,6 +59,7 @@ export class MessageStore {
         PRIMARY KEY(app_id,message_id)
       );
     `)
+    this.trajectory = new TrajectoryStore(this.db)
   }
 
   save(scope: ConversationScope, message: LiveMessage, direction: StoredMessage['direction'], raw: object): { ref: string; inserted: boolean } {
@@ -95,20 +98,20 @@ export class MessageStore {
     const rows = this.db.prepare(`SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? ${earlier} ORDER BY row_id DESC LIMIT 101`)
       .all(...args, ...(before ? [...args, before] : [])).map(row => this.decode(row))
     const page = rows.slice(0, 100)
-    const references = new Map<string, StoredMessage>()
-    for (const message of page) for (const ref of messageReferences(message)) references.set(ref, message)
-    const unresolved = new Set(page.map(quoteReference).filter((ref): ref is string => !!ref && !references.has(ref)))
-    if (unresolved.size) {
-      const query = this.db.prepare(`SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? AND (
-        platform_id=? OR json_extract(raw,'$.ext_info.ref_idx')=? OR EXISTS (
-          SELECT 1 FROM json_each(raw,'$.message_scene.ext') AS ext
-          WHERE (ext.type='text' AND ext.value=?) OR (ext.type='object' AND json_extract(ext.value,'$.msg_idx')=?)
-        )) ORDER BY row_id DESC LIMIT 1`)
-      for (const ref of unresolved) {
-        const row = query.get(...args, ref, ref, `msg_idx=${ref}`, ref)
-        if (row) references.set(ref, this.decode(row))
-      }
-    }
+    const beforeId = rows.length > 100 ? page.at(-1)?.id : undefined
+    return { messages: [...this.historyMessages(scope, page).values()].reverse(), before: beforeId }
+  }
+
+  historyByRefs(scope: ConversationScope, refs: string[]) {
+    if (!refs.length) return new Map<string, HistoryMessage>()
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE app_id=? AND kind=? AND target=?
+      AND ref IN (SELECT value FROM json_each(?)) ORDER BY row_id DESC`).all(scope.appId, scope.kind, scope.target, JSON.stringify(refs))
+    return this.historyMessages(scope, rows.map(row => this.decode(row)))
+  }
+
+  private historyMessages(scope: ConversationScope, page: StoredMessage[]) {
+    const args = [scope.appId, scope.kind, scope.target]
+    const references = this.references(scope, page)
     const names = new Map<string, string | undefined>()
     const nameOf = (id: string) => {
       if (!names.has(id)) {
@@ -118,13 +121,37 @@ export class MessageStore {
       }
       return names.get(id)
     }
-    return { messages: page.reverse().map(item => historyMessage(item, references, nameOf)), before: rows.length > 100 ? page[0].id : undefined }
+    return new Map(page.map(item => [item.ref, historyMessage(item, references, nameOf)]))
   }
 
   find(scope: ConversationScope, ref: string): StoredMessage {
     const row = this.db.prepare('SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? AND ref=?').get(scope.appId, scope.kind, scope.target, ref)
     if (!row) throw new Error('消息引用不存在或不属于当前会话。')
     return this.decode(row)
+  }
+
+  quote(scope: ConversationScope, message: StoredMessage) {
+    const reference = quoteReference(message)
+    if (reference) return quotePreview(message, reference, this.references(scope, [message]).get(reference))
+  }
+
+  private references(scope: ConversationScope, messages: StoredMessage[]) {
+    const references = new Map<string, StoredMessage>()
+    for (const message of messages) for (const ref of messageReferences(message)) {
+      if (!references.has(ref)) references.set(ref, message)
+    }
+    const unresolved = new Set(messages.map(quoteReference).filter((ref): ref is string => !!ref && !references.has(ref)))
+    if (!unresolved.size) return references
+    const query = this.db.prepare(`SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? AND (
+      platform_id=? OR json_extract(raw,'$.ext_info.ref_idx')=? OR EXISTS (
+        SELECT 1 FROM json_each(raw,'$.message_scene.ext') AS ext
+        WHERE CASE ext.type WHEN 'text' THEN ext.value=? WHEN 'object' THEN json_extract(ext.value,'$.msg_idx')=? ELSE 0 END
+      )) ORDER BY row_id DESC LIMIT 1`)
+    for (const ref of unresolved) {
+      const row = query.get(scope.appId, scope.kind, scope.target, ref, ref, `msg_idx=${ref}`, ref)
+      if (row) references.set(ref, this.decode(row))
+    }
+    return references
   }
 
   query(scope: ConversationScope, query: HistoryQuery) {
@@ -152,12 +179,19 @@ export class MessageStore {
     const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY row_id DESC LIMIT ?`).all(...values, limit + 1)
     const hasMore = rows.length > limit
     const selected = rows.slice(0, limit).map(row => this.decode(row))
+    const references = this.references(scope, selected)
     const items = selected.reverse().map(message => ({
       ref: message.ref, time: message.timestamp, name: message.nickname, direction: message.direction,
       text: message.text.slice(0, 2000), recalled: message.recalled || undefined,
-      files: (Array.isArray(message.raw.attachments) ? message.raw.attachments : []).map((file: { filename?: string; content_type?: string; url?: string }) => ({ name: file.filename, type: file.content_type, url: file.url })),
+      files: messageAttachments(message).map(({ name, type, url, image }) => ({ name, type, url, image })),
+      quote: this.modelQuote(message, references),
     }))
     return { messages: items, next: hasMore ? selected[0]?.ref : undefined }
+  }
+
+  private modelQuote(message: StoredMessage, references: ReadonlyMap<string, StoredMessage>) {
+    const reference = quoteReference(message)
+    if (reference && !message.recalled) return modelQuote(quotePreview(message, reference, references.get(reference)))
   }
 
   markRecalled(scope: ConversationScope, ref: string) {

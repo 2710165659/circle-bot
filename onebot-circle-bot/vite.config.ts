@@ -13,7 +13,10 @@ export default defineConfig(({ mode }) => ({
     strictPort: true,
     fs: { allow: ['ui', 'shared', 'node_modules'].map(directory => fileURLToPath(new URL(directory, import.meta.url))) },
     proxy: {
-      '/api': `http://127.0.0.1:${loadEnv(mode, projectRoot, 'CIRCLE_').CIRCLE_UI_PORT ?? 3000}`,
+      '/api': {
+        target: `http://127.0.0.1:${loadEnv(mode, projectRoot, 'CIRCLE_').CIRCLE_UI_PORT ?? 3000}`,
+        changeOrigin: false,
+      },
     },
   },
   build: {

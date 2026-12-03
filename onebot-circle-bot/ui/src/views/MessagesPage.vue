@@ -1,64 +1,94 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { nextTick, ref } from 'vue'
 import type { ConversationContact } from '../../../shared/ConversationContact.js'
+import NavIcon from '../components/NavIcon.vue'
 import ContactAvatar from '../components/groups/ContactAvatar.vue'
 import ChatMessage from '../components/history/ChatMessage.vue'
+import HistoryTrajectory from '../components/history/HistoryTrajectory.vue'
 import { useConversationHistory } from '../composables/useConversationHistory.js'
+import { useActiveTrajectory } from '../composables/useActiveTrajectory.js'
 
-const kind = defineModel<'group' | 'private'>('kind', { required: true })
-const { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier } = useConversationHistory()
-const visible = computed(() => contacts.value.filter(contact => contact.kind === kind.value))
+const trajectory = ref(false)
+const { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier } = useConversationHistory(trajectory)
+const { entries, error: trajectoryError } = useActiveTrajectory(selected, trajectory, log)
+let chatScroll: { kind: string; id: string; top?: number } | undefined
 const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
-function name(contact: ConversationContact) {
-  return contact.fallbackName ? contact.kind === 'group' ? '未命名群聊' : '未命名私聊' : contact.name
-}
 function time(contact: ConversationContact) {
   const stamp = Date.parse(contact.timestamp ?? '')
   return Number.isFinite(stamp) ? date.format(stamp) : ''
 }
-function switchKind(value: 'group' | 'private') {
-  if (kind.value === value) return
-  kind.value = value
-  selected.value = undefined
+
+async function switchView() {
+  const element = log.value
+  const contact = selected.value
+  if (!element || !contact) return
+  if (!trajectory.value) {
+    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 48
+    chatScroll = { kind: contact.kind, id: contact.id, top: atBottom ? undefined : element.scrollTop }
+  }
+  trajectory.value = !trajectory.value
+  if (trajectory.value) return
+  await nextTick()
+  if (log.value !== element || trajectory.value) return
+  const restore = chatScroll?.kind === contact.kind && chatScroll.id === contact.id ? chatScroll.top : undefined
+  element.scrollTop = restore ?? element.scrollHeight
 }
 </script>
 
 <template>
   <section class="chat-workspace" :class="{ 'chat-is-open': selected }" aria-label="会话与消息">
     <aside class="chat-sidebar" aria-label="会话列表">
-      <div class="border-b border-base-300 p-3">
-        <div class="tabs tabs-box" aria-label="会话类型">
-          <button v-for="option in [{ value: 'group', label: '群聊' }, { value: 'private', label: '私聊' }] as const" :key="option.value" type="button" class="tab" :class="{ 'tab-active': kind === option.value }" :aria-pressed="kind === option.value" @click="switchKind(option.value)">{{ option.label }}</button>
-        </div>
-      </div>
       <p v-if="contactsError" class="p-4 text-sm text-error" role="alert">{{ contactsError }}</p>
-      <p v-else-if="!visible.length" class="p-5 text-sm text-base-content/70">{{ loading ? '正在加载会话…' : kind === 'group' ? '暂无群聊记录' : '暂无私聊记录' }}</p>
+      <p v-else-if="!contacts.length" class="p-5 text-sm text-base-content/70">{{ loading ? '正在加载会话…' : '暂无会话记录' }}</p>
       <ul v-else class="min-h-0 flex-1 overflow-y-auto p-2">
-        <li v-for="contact in visible" :key="contact.id">
-          <button type="button" class="chat-contact" :aria-pressed="selected?.id === contact.id" @click="selected = contact">
-            <ContactAvatar :contact="{ ...contact, name: name(contact) }" />
+        <li v-for="contact in contacts" :key="`${contact.kind}:${contact.id}`">
+          <button type="button" class="chat-contact" :aria-pressed="selected?.kind === contact.kind && selected.id === contact.id" @click="selected = contact">
+            <ContactAvatar :contact="contact" />
             <span class="min-w-0">
-              <strong class="block truncate text-sm" :title="name(contact)">{{ name(contact) }}</strong>
-              <span v-if="contact.fallbackName && contact.kind === 'group' && contact.lastSender && !/^[\da-f]{32,}$/i.test(contact.lastSender)" class="block truncate text-xs text-base-content/70">最近发言：{{ contact.lastSender }}</span>
-              <time v-if="contact.timestamp" :datetime="contact.timestamp" class="block text-xs text-base-content/65">{{ time(contact) }}</time>
+              <strong class="block truncate text-sm" :title="contact.name">{{ contact.name }}</strong>
+              <span v-if="contact.fallbackName && contact.kind === 'group' && contact.lastSender && contact.lastSender !== '未提供昵称' && !/^[\da-f]{32,}$/i.test(contact.lastSender)" class="block truncate text-xs text-base-content/70">最近发言：{{ contact.lastSender }}</span>
+              <span class="flex flex-wrap gap-x-2 text-xs text-base-content/65">
+                <span v-if="!contact.fallbackName">{{ contact.kind === 'group' ? '群聊' : '私聊' }}</span>
+                <time v-if="contact.timestamp" :datetime="contact.timestamp">{{ time(contact) }}</time>
+              </span>
             </span>
           </button>
         </li>
       </ul>
     </aside>
-    <div class="chat-main">
+    <div class="chat-main" :class="{ 'chat-main-trajectory': trajectory }">
       <template v-if="selected">
-        <header class="flex min-h-14 shrink-0 items-center gap-3 border-b border-base-300 bg-base-100 px-4">
-          <button type="button" class="btn btn-ghost btn-sm sm:hidden" @click="selected = undefined">返回</button>
-          <h2 class="min-w-0 truncate font-semibold" :title="name(selected)">{{ name(selected) }}</h2>
-        </header>
-        <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6" aria-label="消息列表" tabindex="0">
-          <p v-if="messageError" class="mb-3 text-sm text-error" role="alert">{{ messageError }}</p>
-          <div v-if="before" class="mb-4 text-center"><button type="button" class="btn btn-sm" :disabled="paging" @click="earlier">查看更早消息</button></div>
-          <ul class="space-y-5"><ChatMessage v-for="message in messages" :key="message.id" :message="message" /></ul>
+        <div class="border-b border-base-300 bg-base-100 px-3 py-2 sm:hidden">
+          <button type="button" class="btn btn-ghost btn-sm" @click="selected = undefined">返回会话列表</button>
+        </div>
+        <button type="button" class="history-view-toggle" :aria-label="trajectory ? '切换到 QQ 视图' : '切换到轨迹列表'" :title="trajectory ? '切换到 QQ 视图' : '切换到轨迹列表'" @click="switchView">
+          <NavIcon :name="trajectory ? 'messages' : 'trajectory'" />
+        </button>
+        <div ref="log" class="min-h-0 flex-1 overflow-y-auto" aria-label="消息列表" tabindex="0">
+          <template v-if="trajectory">
+            <p v-if="trajectoryError" class="px-3 py-2 pr-14 text-sm text-error" role="alert">{{ trajectoryError }}</p>
+            <HistoryTrajectory v-if="entries?.length" :key="`${selected.kind}:${selected.id}`" :entries="entries" :contact="selected" />
+            <p v-else-if="!trajectoryError" class="p-4 pr-14 text-sm text-base-content/70" role="status">{{ entries ? '当前会话暂无模型上下文' : '正在读取模型上下文…' }}</p>
+          </template>
+          <div v-else class="px-3 py-4 sm:pl-6 sm:pr-14">
+            <p v-if="messageError" class="mb-3 text-sm text-error" role="alert">{{ messageError }}</p>
+            <div v-if="before" class="mb-4 text-center"><button type="button" class="btn btn-sm" :disabled="paging" @click="earlier">查看更早消息</button></div>
+            <ul class="space-y-5"><ChatMessage v-for="message in messages" :key="message.id" :message="message" /></ul>
+          </div>
         </div>
       </template>
       <p v-else class="m-auto p-5 text-sm text-base-content/70">选择一个会话查看记录</p>
     </div>
   </section>
 </template>
+
+<style scoped>
+.chat-main { position: relative; }
+.chat-main-trajectory { background: var(--color-base-100); }
+.history-view-toggle { position: absolute; z-index: 2; inset-block-start: .5rem; inset-inline-end: .75rem; display: grid; width: 2.3rem; height: 2.3rem; place-items: center; border: 1px solid var(--color-base-300); border-radius: .55rem; background: var(--color-base-100); color: #405774; box-shadow: 0 1px 2px rgb(15 23 42 / .08); cursor: pointer; }
+.history-view-toggle:hover { background: #eef4fc; color: #1e40af; }
+.history-view-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+@media (width < 40rem) {
+  .history-view-toggle { inset-block-start: .4rem; }
+}
+</style>

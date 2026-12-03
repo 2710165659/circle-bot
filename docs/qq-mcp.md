@@ -262,6 +262,35 @@
         "additionalProperties": false
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qq_view_image",
+      "description": "查看当前会话中指定消息或其引用里的图片内容。可先用 qq_history 查找图片消息。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "description": "输入消息或 qq_history 返回的消息 ref",
+            "type": "string",
+            "pattern": "^m_[0-9a-f-]{36}$"
+          },
+          "index": {
+            "description": "第几张图片，从 1 开始，默认 1，仅对图片计数",
+            "type": "integer",
+            "minimum": 1
+          },
+          "quoted": {
+            "description": "为 true 时查看这条消息所引用的图片",
+            "type": "boolean"
+          }
+        },
+        "required": ["ref"],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      }
+    }
   }
 ]
 ```

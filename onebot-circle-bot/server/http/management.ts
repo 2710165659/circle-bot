@@ -4,6 +4,7 @@ import { imageUrl } from '../../shared/imageUrl.js'
 import { fetchModels } from '../custom-agent/fetchModels.js'
 import { generateReply } from '../custom-agent/GroupAgent.js'
 import type { GroupAgent } from '../custom-agent/GroupAgent.js'
+import { contextReferences, trajectoryContext } from '../custom-agent/trajectoryContext.js'
 import type { AIConfig } from '../custom-agent/AIConfig.js'
 import type { ConversationConfig } from '../custom-agent/ConversationConfig.js'
 import { qqTools } from '../qqbot-mcp-bridge/tools.js'
@@ -86,6 +87,17 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
       if (url.pathname === '/api/conversations') return json(response, 200, conversationConfig.settings)
       if (url.pathname === '/api/mcp') return json(response, 200, mcpConfig.publicSettings())
       if (url.pathname === '/api/ai') return json(response, 200, { entry: aiConfig.publicSettings(), error: groupAgent.error })
+      if (url.pathname === '/api/trajectory' || url.pathname === '/api/trajectory/event') {
+        const kind = url.searchParams.get('kind')
+        const target = url.searchParams.get('target')
+        const appId = bot.appId()
+        const scope = appId && target && (kind === 'group' || kind === 'private') ? { appId, kind, target } as const : undefined
+        const context = scope ? groupAgent.context(scope) : []
+        if (url.pathname === '/api/trajectory') return json(response, 200, { entries: scope ? trajectoryContext(store, scope, context) : [] })
+        const id = Number(url.searchParams.get('id'))
+        const detail = scope && Number.isSafeInteger(id) && id > 0 ? store.trajectory.detail(scope, id, contextReferences(context)) : undefined
+        return detail ? json(response, 200, detail) : json(response, 404, { error: '轨迹事件不存在。' })
+      }
       if (url.pathname === '/api/messages') {
         const kind = url.searchParams.get('kind')
         if (kind !== 'group' && kind !== 'private') return json(response, 400, { error: '请选择会话类型' })

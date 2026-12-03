@@ -8,14 +8,25 @@ function object(value: unknown) {
 function string(value: unknown) { return typeof value === 'string' && value.trim() ? value : undefined }
 function array(value: unknown) { return Array.isArray(value) ? value.map(object) : [] }
 
-function attachments(message: StoredMessage) {
-  const files: HistoryAttachment[] = array(message.raw.attachments).map(file => ({
-    name: string(file.filename) ?? '附件文件', url: imageUrl(file.url),
-    size: typeof file.size === 'number' && file.size > 0 ? file.size : undefined,
-    image: string(file.content_type)?.startsWith('image/') ?? false,
-  }))
+function attachments(value: unknown) {
+  return array(value).map(file => {
+    const type = string(file.content_type)
+    return {
+      name: string(file.filename) ?? '附件文件', url: imageUrl(file.url), type,
+      size: typeof file.size === 'number' && file.size > 0 ? file.size : undefined,
+      image: type === 'image' || (type?.startsWith('image/') ?? false),
+    }
+  })
+}
+
+export function messageAttachments(message: StoredMessage) {
+  const files: (HistoryAttachment & { type?: string })[] = attachments(message.raw.attachments)
   for (const image of message.images) {
-    if (!files.some(file => file.url === image.url)) files.push({ name: image.label, url: image.url, image: true })
+    const url = imageUrl(image.url)
+    if (!url) continue
+    const file = files.find(file => file.url === url)
+    if (file) file.image = true
+    else files.push({ name: image.label, url, image: true })
   }
   return files
 }
@@ -35,7 +46,10 @@ export function messageReferences(message: StoredMessage) {
 }
 
 export function quoteReference(message: StoredMessage) {
-  return string(object(message.raw.message_reference).message_id) ?? sceneIndex(message, 'ref_msg_idx') ?? string(array(message.raw.msg_elements)[0]?.msg_idx)
+  const explicit = string(object(message.raw.message_reference).message_id) ?? sceneIndex(message, 'ref_msg_idx')
+  if (explicit) return explicit
+  const own = messageReferences(message)
+  return array(message.raw.msg_elements).map(element => string(element.msg_idx)).find(id => id && !own.includes(id))
 }
 
 function displayText(text: string, message: StoredMessage, nameOf: (id: string) => string | undefined) {
@@ -46,19 +60,31 @@ function displayText(text: string, message: StoredMessage, nameOf: (id: string) 
   })
 }
 
-function quotePreview(message: StoredMessage, quoted: StoredMessage | undefined, nameOf: (id: string) => string | undefined): HistoryQuote {
-  if (quoted) return {
-    author: quoted.nickname === quoted.sender ? undefined : quoted.nickname,
-    text: quoted.recalled ? '消息已撤回' : displayText(quoted.text, quoted, nameOf).trim() || attachments(quoted).map(file => file.name).join('、') || '引用消息',
+export function quotePreview(message: StoredMessage, reference: string, quoted?: StoredMessage, nameOf: (id: string) => string | undefined = () => undefined): HistoryQuote {
+  const author = quoted && !['', quoted.sender, '未提供昵称'].includes(quoted.nickname) ? quoted.nickname : undefined
+  if (quoted?.recalled) return { ref: quoted.ref, author, text: '消息已撤回' }
+  const elements = array(message.raw.msg_elements)
+  const element = elements.find(value => value.msg_idx === reference) ?? elements.find(value => !string(value.msg_idx))
+  const originalText = string(quoted?.text)
+  const text = originalText ?? string(element?.content)
+  const files = quoted ? messageAttachments(quoted) : []
+  const previewFiles = files.length ? files : attachments(element?.attachments)
+  return {
+    ref: quoted?.ref, author, text: text ? displayText(text, originalText && quoted ? quoted : message, nameOf).trim() : undefined,
+    attachments: previewFiles.length ? previewFiles : undefined,
+    unavailable: !quoted && !text && !previewFiles.length ? true : undefined,
   }
-  const element = array(message.raw.msg_elements)[0]
-  const text = string(element?.content) ?? array(element?.attachments).map(file => string(file.filename) ?? '附件文件').join('、')
-  return { text: text ? displayText(text, message, nameOf) : undefined }
+}
+
+export function modelQuote(quote: HistoryQuote | undefined) {
+  if (!quote) return
+  const { attachments, ...preview } = quote
+  return { ...preview, files: attachments?.map(({ name, image }) => ({ name, image })) }
 }
 
 export function historyMessage(message: StoredMessage, byReference: ReadonlyMap<string, StoredMessage>, nameOf: (id: string) => string | undefined): HistoryMessage {
   const { ref, raw, ...item } = message
   const reference = quoteReference(message)
   const nickname = item.nickname === item.sender ? '未知成员' : item.nickname
-  return { ...item, nickname, text: displayText(item.text, message, nameOf), attachments: attachments(message), quote: reference ? quotePreview(message, byReference.get(reference), nameOf) : undefined }
+  return { ...item, nickname, text: displayText(item.text, message, nameOf), attachments: messageAttachments(message), quote: reference ? quotePreview(message, reference, byReference.get(reference), nameOf) : undefined }
 }

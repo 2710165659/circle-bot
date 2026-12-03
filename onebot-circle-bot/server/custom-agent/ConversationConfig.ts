@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { writeConfig } from './writeConfig.js'
 import { fallbackNames, isFallback } from '../../shared/ConversationContact.js'
 import { defaultPrompts } from '../../shared/defaultPrompts.js'
+import { mcpToolKey } from '../qqbot-mcp-bridge/MCPConfig.js'
+import { historyImageToolName } from '../qqbot-mcp-bridge/tools.js'
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)
 const members = z.array(z.string().trim().min(1).max(200))
@@ -23,8 +25,16 @@ const legacySchema = z.object({ group: legacySettings, private: legacySettings }
 export type Command = keyof z.infer<typeof commands>
 
 const formerIdentity = '你是 Circle Bot，可使用已授权的 QQ 工具回复。'
-const formerPrompts = { group: `${formerIdentity}按需回复，未提及你时可以保持安静。`, private: formerIdentity }
+const formerPrompts = {
+  group: [
+    `${formerIdentity}按需回复，未提及你时可以保持安静。`,
+    '你是 Circle Bot，可使用 QQ 工具回复。群聊中只有有人明确提及你或明显在与你对话时，才针对该人或相关事件回复，未被提及且无明显对话指向时保持安静、不主动发消息。',
+    '你是 Circle Bot，当前处于QQ群聊环境中，应使用 QQ 相关工具回复。',
+  ],
+  private: [formerIdentity, '你是 Circle Bot，可使用 QQ 工具回复。'],
+}
 const defaultIds = ['group', 'private'] as const
+const historyImageKey = mcpToolKey('qq', historyImageToolName)
 
 function normalizeGroups(groups: z.infer<typeof userGroup>[], strict: boolean) {
   const assignedGroups = new Set<string>()
@@ -73,11 +83,13 @@ export class ConversationConfig {
         }
       }
       for (const kind of defaultIds) {
-        if (!Object.hasOwn(this.settings.prompts, kind) || this.settings.prompts[kind] === formerPrompts[kind]) {
+        const savedPrompt = this.settings.prompts[kind]
+        if (savedPrompt === undefined || (savedPrompt !== null && formerPrompts[kind].includes(savedPrompt))) {
           this.settings.prompts[kind] = defaultPrompts[kind]
         }
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    this.settings.tools[historyImageKey] ??= [...(this.settings.tools[mcpToolKey('qq', 'qq_history')] ?? [])]
   }
 
   async save(value: unknown, availableTools?: () => Promise<string[]>) {
@@ -136,7 +148,7 @@ export class ConversationConfig {
   prompt(kind: 'group' | 'private', groups: string[]) {
     const own = this.settings.prompts[groups[0]]
     const configured = own === null ? this.settings.prompts.private : own?.trim() || this.settings.prompts[kind]
-    return [configured?.trim(), kind === 'group' ? '如果决定不回复，只输出 [[NO_REPLY]]。' : ''].filter(Boolean).join('\n\n')
+    return configured?.trim() ?? ''
   }
 
   commandEnabled(command: Command, groups: string[]) {

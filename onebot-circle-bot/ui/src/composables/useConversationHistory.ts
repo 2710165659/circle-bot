@@ -1,10 +1,11 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import type { Ref } from 'vue'
 import { errorText, request } from '../api/request.js'
 import { conversationContacts } from '../api/settings.js'
 import type { ConversationContact } from '../../../shared/ConversationContact.js'
 import type { HistoryMessage } from '../../../shared/LiveMessage.js'
 
-export function useConversationHistory() {
+export function useConversationHistory(showingTrajectory: Ref<boolean>) {
   const contacts = ref<ConversationContact[]>([])
   const selected = ref<ConversationContact>()
   const messages = ref<HistoryMessage[]>([])
@@ -42,7 +43,7 @@ export function useConversationHistory() {
     try {
       const incoming = await request<{ messages: HistoryMessage[]; before?: string }>(`/api/messages?${query}`)
       if (!active || current !== generation) return
-      const element = log.value
+      const element = showingTrajectory.value ? undefined : log.value
       const previousHeight = element?.scrollHeight ?? 0
       const atBottom = !element || element.scrollHeight - element.scrollTop - element.clientHeight < 48
       messageError.value = ''
@@ -51,7 +52,7 @@ export function useConversationHistory() {
       const merged = new Map((older ? [...incoming.messages, ...existing] : [...existing, ...incoming.messages]).map(item => [item.id, item]))
       messages.value = [...merged.values()]
       await nextTick()
-      if (!active || current !== generation || !log.value) return
+      if (!active || current !== generation || !element || showingTrajectory.value || log.value !== element) return
       if (older) log.value.scrollTop += log.value.scrollHeight - previousHeight
       else if (atBottom) log.value.scrollTop = log.value.scrollHeight
     } catch (cause) { if (active && current === generation) messageError.value = errorText(cause) }

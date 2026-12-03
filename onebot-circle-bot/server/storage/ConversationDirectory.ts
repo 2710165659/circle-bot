@@ -42,7 +42,7 @@ export class ConversationDirectory {
       WHERE c.most_recent=1 ORDER BY c.time_ms DESC, c.kind, c.target
     `).all(appId, appId) as unknown as ContactRow[]
     return rows.map(({ id, kind, name, avatar, timestamp, lastSender }) => ({
-      id, kind, name: name || `${kind === 'group' ? '群聊' : '私聊'} · ${id.slice(-6)}`,
+      id, kind, name: name || (kind === 'group' ? `群聊 · ${id.slice(0, 6)}` : `私聊 · ${id.slice(-6)}`),
       avatar: imageUrl(avatar), timestamp, lastSender, fallbackName: !name,
     }))
   }

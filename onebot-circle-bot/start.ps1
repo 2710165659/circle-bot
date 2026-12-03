@@ -3,8 +3,7 @@ $stateDirectory = Join-Path $PSScriptRoot '.local'
 $statePath = Join-Path $stateDirectory 'management-process.json'
 
 if (Test-Path -LiteralPath $statePath) {
-    Write-Output 'Run .\stop.ps1 before starting Circle Bot again.'
-    return
+    & (Join-Path $PSScriptRoot 'stop.ps1')
 }
 
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null

@@ -107,6 +107,9 @@
 .chat-files { display: grid; gap: .4rem; }
 .chat-bubble-body p + .chat-files, .chat-quote + .chat-files { margin-top: .4rem; }
 .chat-file { display: flex; align-items: center; gap: .55rem; border: 1px solid #c9d9ed; border-radius: .5rem; padding: .45rem .6rem; font-size: .8rem; }
+.chat-attachment-only { width: fit-content; max-width: 100%; }
+.chat-entry-sent .chat-attachment-only { margin-left: auto; }
+.chat-attachment-only .chat-file { border: 0; padding: 0; }
 @media (max-width: 639px) {
   .chat-workspace { grid-template-columns: minmax(0, 1fr); }
   .chat-sidebar { border-right: 0; }

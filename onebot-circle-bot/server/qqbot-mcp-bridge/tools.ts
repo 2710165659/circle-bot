@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
-const reference = z.string().regex(/^m_[0-9a-f-]{36}$/).optional().describe('要引用的那一条消息的 ref，从输入消息或历史查询取得')
+const messageRef = z.string().regex(/^m_[0-9a-f-]{36}$/)
+const reference = messageRef.optional().describe('要引用的那一条消息的 ref，从输入消息或历史查询取得')
 
 export const sendSchema = z.strictObject({
   text: z.string().min(1).describe('消息正文，支持 Markdown'),
@@ -16,6 +17,13 @@ export const historySchema = z.strictObject({
   limit: z.number().int().min(1).max(100).optional(),
   before: z.string().optional().describe('上一页返回的 next'),
   attachments: z.boolean().optional(),
+})
+
+export const historyImageToolName = 'qq_view_image'
+export const historyImageSchema = z.strictObject({
+  ref: messageRef.describe('输入消息或 qq_history 返回的消息 ref'),
+  index: z.number().int().min(1).optional().describe('第几张图片，从 1 开始，默认 1，仅对图片计数'),
+  quoted: z.boolean().optional().describe('为 true 时查看这条消息所引用的图片'),
 })
 
 export const attachmentSchema = z.strictObject({
@@ -44,4 +52,5 @@ export const qqTools = [
   { name: 'qq_schedule_list', description: '查询当前会话待发送的定时消息。', schema: scheduleListSchema },
   { name: 'qq_schedule_cancel', description: '取消当前会话的一条待发送定时消息。', schema: scheduleCancelSchema },
   { name: 'qq_history', description: '查询当前会话历史，支持筛选与分页。', schema: historySchema },
+  { name: historyImageToolName, description: '查看当前会话中指定消息或其引用里的图片内容。可先用 qq_history 查找图片消息。', schema: historyImageSchema },
 ] as const

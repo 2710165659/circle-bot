@@ -10,15 +10,18 @@ import type { AISettings } from './AIConfig.js'
 import { completionFetch } from './completionFetch.js'
 import { loadConversationImages } from './conversationImages.js'
 import type { ConversationImages } from './conversationImages.js'
+import type { AgentTrajectory } from './AgentTrajectory.js'
+import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 
 export interface ChatEntry {
   role: 'user' | 'assistant'
   text: string
   timestamp: number
   imageUrls?: string[]
+  ref?: string
 }
 
-export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = ''): Promise<string> {
+export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length): Promise<string> {
   const provider = aiProvider(settings.protocol)
   const model: Model<typeof provider.api> = {
     id: settings.model, name: settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
@@ -35,6 +38,7 @@ export async function generateReply(settings: AISettings, history: readonly Chat
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
       })
   const stream: StreamFn = (selected, context, options) => {
+    trajectory?.begin(selected, context, newInputCount)
     if (provider.api === 'anthropic-messages') return streamClaude(selected as Model<'anthropic-messages'>, context, options)
     if (provider.api === 'google-generative-ai') return streamGemini(selected as Model<'google-generative-ai'>, context, options)
     if (provider.api === 'openai-responses') return streamResponses(selected as Model<'openai-responses'>, context, options)
@@ -64,7 +68,7 @@ export async function generateReply(settings: AISettings, history: readonly Chat
         ...context.messages.filter(entry => entry.role !== 'system'),
       ] } }
     } : undefined,
-  }, () => {}, signal, stream)
+  }, event => trajectory?.event(event), signal, stream)
   const answer = result.findLast((entry): entry is AssistantMessage => entry.role === 'assistant')
   if (!answer || !['stop', 'length'].includes(answer.stopReason) || answer.content.some(block => block.type === 'toolCall')) throw new Error('模型未返回可发送的文本。')
   const text = answer.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
@@ -78,10 +82,8 @@ function userContent(text: string, attachments?: ConversationImages) {
 }
 
 interface PendingMessage {
-  text: string
-  timestamp: number
-  imageUrls?: string[]
-  run: (history: ChatEntry[], signal: AbortSignal) => Promise<string[]>
+  entry: ChatEntry
+  run: (history: ChatEntry[], signal: AbortSignal, newInputCount: number) => Promise<{ ref: string; text: string }[]>
 }
 
 interface PendingCommand {
@@ -92,6 +94,10 @@ interface GroupSession {
   history: ChatEntry[]
   pending: (PendingMessage | PendingCommand)[]
   running?: Promise<void>
+}
+
+function sessionKey({ appId, kind, target }: ConversationScope) {
+  return JSON.stringify([appId, kind, target])
 }
 
 export class GroupAgent {
@@ -106,12 +112,16 @@ export class GroupAgent {
     this.error = null
   }
 
-  enqueue(group: string, text: string, run: PendingMessage['run'], imageUrls?: string[]): Promise<void> {
-    return this.schedule(group, { text, timestamp: Date.now(), run, imageUrls })
+  context(scope: ConversationScope): readonly ChatEntry[] {
+    return this.#groups.get(sessionKey(scope))?.history ?? []
   }
 
-  command(group: string, command: PendingCommand['command']): Promise<void> {
-    return this.schedule(group, { command })
+  enqueue(scope: ConversationScope, entry: Omit<ChatEntry, 'role' | 'timestamp'>, run: PendingMessage['run']): Promise<void> {
+    return this.schedule(sessionKey(scope), { entry: { ...entry, role: 'user', timestamp: Date.now() }, run })
+  }
+
+  command(scope: ConversationScope, command: PendingCommand['command']): Promise<void> {
+    return this.schedule(sessionKey(scope), { command })
   }
 
   private schedule(group: string, work: PendingMessage | PendingCommand) {
@@ -140,10 +150,10 @@ export class GroupAgent {
           }
           const commandIndex = session.pending.findIndex(work => 'command' in work)
           const batch = session.pending.splice(0, commandIndex < 0 ? session.pending.length : commandIndex) as PendingMessage[]
-          session.history.push(...batch.map(({ text, timestamp, imageUrls }) => ({ role: 'user' as const, text, timestamp, imageUrls })))
-          const sent = await batch.at(-1)!.run([...session.history], signal)
+          session.history.push(...batch.map(({ entry }) => entry))
+          const sent = await batch.at(-1)!.run([...session.history], signal, batch.length)
           if (signal.aborted) return
-          session.history.push(...sent.filter(Boolean).map(text => ({ role: 'assistant' as const, text, timestamp: Date.now() })))
+          session.history.push(...sent.filter(({ text }) => !!text).map(message => ({ ...message, role: 'assistant' as const, timestamp: Date.now() })))
         } catch (error) {
           if (!signal.aborted) this.error = error instanceof Error ? error.message : 'AI 回复失败。'
         }

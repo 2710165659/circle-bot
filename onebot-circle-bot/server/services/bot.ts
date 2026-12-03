@@ -11,6 +11,8 @@ import type { BotConfig } from '../config/BotConfig.js'
 import type { AIConfig } from '../custom-agent/AIConfig.js'
 import { generateReply } from '../custom-agent/GroupAgent.js'
 import type { GroupAgent } from '../custom-agent/GroupAgent.js'
+import { AgentTrajectory } from '../custom-agent/AgentTrajectory.js'
+import { contextReferences } from '../custom-agent/trajectoryContext.js'
 import type { Command, ConversationConfig } from '../custom-agent/ConversationConfig.js'
 import type { MessageStore } from '../qqbot-mcp-bridge/MessageStore.js'
 import { ConversationPermission } from '../qqbot-mcp-bridge/ConversationPermission.js'
@@ -18,6 +20,7 @@ import { QQBridge } from '../qqbot-mcp-bridge/QQBridge.js'
 import type { ScheduledMessages } from '../qqbot-mcp-bridge/ScheduledMessages.js'
 import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
 import { MCPRuntime } from '../qqbot-mcp-bridge/MCPRuntime.js'
+import { modelQuote } from '../storage/historyMessage.js'
 import { header, json, rawBody } from '../http/http.js'
 
 interface Dependencies {
@@ -68,7 +71,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     }
     const saved = store.save({ appId: credentials.appId, kind, target: targetOpenId }, entry, 'received', message)
     if (saved.inserted) appendMessage(kind, entry)
-    return { ...saved, images }
+    return saved
   }
   function appendMessage(kind: ReceivedMessage['kind'], message: LiveMessage) {
     const entries = messages[kind]
@@ -81,8 +84,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
   function handleMessage(received: ReceivedMessage) {
     const saved = recordMessage(received)
     if (!saved?.inserted || received.message.author.bot || received.senderOpenId === latestAccount?.id) return
-    const text = received.message.content?.trim() || (received.message.attachments?.length ? '[附件消息]' : '')
-    if (!text) return
+    const text = typeof received.message.content === 'string' ? received.message.content.trim() : ''
     const activeApi = api
     const activeGeneration = generation
     const appId = credentials!.appId
@@ -92,13 +94,14 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       const permission = new ConversationPermission(scope, activeApi, received.message.id, saved.ref, received.senderOpenId, signal, () => activeGeneration === generation && activeApi === api)
       return new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(received.kind, message), schedules)
     }
-    const session = `${appId}:${received.kind}:${received.targetOpenId}`
     const matchedCommand = text.match(/^\/(new|compile|compact)$/)?.[1]
     const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as Command | undefined
     const groups = () => conversationConfig.groups(received.kind, received.targetOpenId)
     if (commandName && conversationConfig.commandEnabled(commandName, groups())) {
-      void groupAgent.command(session, async (history, signal) => {
+      void groupAgent.command(scope, async (history, signal) => {
         const bridge = createBridge(signal)
+        const trajectory = new AgentTrajectory(store.trajectory, saved.ref, [])
+        trajectory.command(text)
         if (commandName === 'new') {
           await bridge.send({ text: '已开启新对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '新对话已开启，确认消息发送失败。' })
           return []
@@ -112,9 +115,10 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
           const transcript = history.map(({ role, text, timestamp }) => ({ role, text, timestamp }))
           const input: typeof history = aiConfig.settings.multimodal ? history : [{ role: 'user', text: JSON.stringify(transcript), timestamp: Date.now() }]
           summary = await generateReply(aiConfig.settings, input, signal, undefined,
-            '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。')
+            '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。', trajectory)
           if (!summary.trim() || summary === '[[NO_REPLY]]') throw new Error('摘要为空。')
         } catch (error) {
+          trajectory.failure(error, signal)
           if (!signal.aborted) await bridge.send({ text: '压缩对话失败，已保留原上下文。' })
           throw error
         }
@@ -124,26 +128,30 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       return
     }
     if (!aiConfig.settings) return
+    const current = store.find(scope, saved.ref)
+    const quote = store.quote(scope, current)
+    if (!text && !received.message.attachments?.length && !quote) return
     const name = (received.kind === 'group' ? received.message.author.member_nickname : undefined) || received.message.author.username || '用户'
-    const context = JSON.stringify({ name, ref: saved.ref, time: received.message.timestamp || new Date().toISOString(), text })
-    void groupAgent.enqueue(session, context, async (history, signal) => {
+    const context = JSON.stringify({ name, ref: saved.ref, time: current.timestamp, text: text || (received.message.attachments?.length ? '[附件消息]' : ''), quote: modelQuote(quote) })
+    void groupAgent.enqueue(scope, { text: context, ref: saved.ref, imageUrls: current.images.map(image => image.url) }, async (history, signal, newInputCount) => {
       if (!aiConfig.settings) return []
       const bridge = createBridge(signal)
+      const trajectory = new AgentTrajectory(store.trajectory, saved.ref, contextReferences(history))
       const userGroups = groups()
-      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => conversationConfig.toolEnabled(key, userGroups))
+      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => conversationConfig.toolEnabled(key, userGroups), aiConfig.settings.multimodal)
       try {
-        const answer = await generateReply(aiConfig.settings, history, signal, () => runtime.tools(signal), conversationConfig.prompt(received.kind, userGroups))
+        await generateReply(aiConfig.settings, history, signal, () => runtime.tools(signal), conversationConfig.prompt(received.kind, userGroups), trajectory, newInputCount)
         bridge.permission.check()
-        if (!bridge.sent.length && answer && answer !== '[[NO_REPLY]]') await bridge.send({ text: answer })
       } catch (error) {
+        trajectory.failure(error, signal)
         if (!bridge.sent.length) throw error
         groupAgent.error = '部分消息发送成功，后续处理失败。'
       } finally {
         await runtime.close()
       }
-      const sent = new Map(bridge.sent.map(message => [message.ref, message.text]))
+      const sent = new Map(bridge.sent.map(message => [message.ref, message]))
       return [...sent.values()]
-    }, saved.images.map(image => image.url))
+    })
   }
 
   let onEvent = QQEvents.receiver(handleMessage)

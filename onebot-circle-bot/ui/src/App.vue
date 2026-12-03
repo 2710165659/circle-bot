@@ -17,7 +17,6 @@ import { currentPage } from './router/navigation.js'
 
 const page = ref(currentPage())
 const drawer = ref(false)
-const messageKind = ref<'group' | 'private'>('group')
 const status = ref<ManagementStatus>()
 const avatar = ref<string>()
 const loading = ref(false)
@@ -69,7 +68,7 @@ onUnmounted(() => {
 <template>
   <ConsoleLayout v-model="drawer" :page="page" :account="status?.account?.username" :avatar="avatar">
     <StatusPage v-if="page === 'status'" :status="status" :avatar="avatar" :loading="loading" :error="statusError" @refresh="loadStatus(true)" @changed="loadStatus(true)" @failure="showFailure" />
-    <MessagesPage v-else-if="page === 'messages'" v-model:kind="messageKind" />
+    <MessagesPage v-else-if="page === 'messages'" />
     <ModelPage v-else-if="page === 'ai'" @failure="showFailure" />
     <McpPage v-else-if="page === 'mcp'" />
     <SkillsPage v-else-if="page === 'skill'" />

@@ -1,11 +1,13 @@
 import { basename } from 'node:path'
 import { QQOperations } from '../qqbot-sdk/QQOperations.js'
 import { QQApiError } from '../qqbot-sdk/QQApi.js'
+import { downloadImage } from '../qqbot-sdk/downloadImage.js'
 import type { SendMessageResponse } from '../qqbot-sdk/model/SendMessageResponse.js'
 import type { LiveMessage } from '../../shared/LiveMessage.js'
 import { ConversationPermission } from './ConversationPermission.js'
 import { MessageStore } from './MessageStore.js'
-import { qqTools, sendSchema, historySchema, attachmentSchema, scheduleSchema, scheduleListSchema, scheduleCancelSchema } from './tools.js'
+import { messageAttachments } from '../storage/historyMessage.js'
+import { qqTools, sendSchema, historySchema, historyImageSchema, historyImageToolName, attachmentSchema, scheduleSchema, scheduleListSchema, scheduleCancelSchema } from './tools.js'
 
 import type { ScheduledMessages } from './ScheduledMessages.js'
 import type { ScheduledContent } from './tools.js'
@@ -22,11 +24,12 @@ export class QQBridge {
     private readonly proactive = false,
   ) {}
 
-  async call(name: string, args: unknown) {
+  async call(name: string, args: unknown, signal = this.permission.signal) {
     this.permission.check()
     try {
       if (name === 'qq_send') return await this.send(sendSchema.parse(args))
       if (name === 'qq_history') return this.store.query(this.permission.scope, historySchema.parse(args))
+      if (name === historyImageToolName) return await this.viewHistoryImage(historyImageSchema.parse(args), signal)
       if (name === 'qq_send_image' || name === 'qq_send_file') {
         return await this.sendAttachment(attachmentSchema.parse(args), name === 'qq_send_image' ? 1 : 4)
       }
@@ -45,6 +48,20 @@ export class QQBridge {
 
   definitions() {
     return qqTools
+  }
+
+  private async viewHistoryImage({ ref, index = 1, quoted }: { ref: string; index?: number; quoted?: boolean }, signal: AbortSignal) {
+    const { scope } = this.permission
+    const message = this.store.find(scope, ref)
+    if (message.recalled) throw new Error('消息已撤回。')
+    const files = quoted ? this.store.quote(scope, message)?.attachments : messageAttachments(message)
+    const image = files?.filter(file => file.image)[index - 1]
+    if (!image) throw new Error('该消息中没有指定的图片。')
+    if (!image.url) throw new Error('该图片没有可用的下载地址。')
+    const content = await downloadImage(image.url, AbortSignal.any([signal, this.permission.signal]))
+    this.permission.check()
+    if (!content) throw new Error('无法读取历史图片。图片可能已过期、超出大小限制或来源不受支持。')
+    return content
   }
 
   async send({ text, reference }: { text: string; reference?: string }) {
