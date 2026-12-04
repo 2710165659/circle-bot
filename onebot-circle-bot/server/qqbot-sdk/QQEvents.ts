@@ -17,7 +17,8 @@ export class QQEvents {
     if (payload.t === 'GROUP_MESSAGE_CREATE' || payload.t === 'GROUP_AT_MESSAGE_CREATE') {
       const message = payload.d as GroupMessage | undefined
       if (!isId(message?.id) || !isId(message?.group_openid) || !isId(message?.author?.member_openid)) return
-      return { kind: 'group', targetOpenId: message.group_openid, senderOpenId: message.author.member_openid, message }
+      return { kind: 'group', targetOpenId: message.group_openid, senderOpenId: message.author.member_openid,
+        mentionsBot: payload.t === 'GROUP_AT_MESSAGE_CREATE', message }
     }
     if (payload.t === 'C2C_MESSAGE_CREATE') {
       const message = payload.d as C2CMessage | undefined

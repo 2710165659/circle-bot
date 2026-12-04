@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { TrajectoryDetail, TrajectoryEvent } from '../../shared/Trajectory.js'
+import { modelOutputSections } from '../../shared/trajectoryResponse.js'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 
 export class TrajectoryStore {
@@ -22,7 +23,7 @@ export class TrajectoryStore {
     return Number(result.lastInsertRowid)
   }
 
-  completeRequest(id: number, durationMs: number, status: TrajectoryEvent['status'], detail: TrajectoryDetail) {
+  complete(id: number, durationMs: number, status: TrajectoryEvent['status'], detail: TrajectoryDetail) {
     this.db.prepare('UPDATE trajectory_events SET duration_ms=?, status=?, detail=? WHERE id=?')
       .run(durationMs, status ?? null, JSON.stringify(detail), id)
   }
@@ -37,14 +38,31 @@ export class TrajectoryStore {
   summaries(refs: string[]) {
     const byMessage = new Map<string, TrajectoryEvent[]>()
     if (!refs.length) return byMessage
-    const rows = this.db.prepare(`SELECT id,message_ref,kind,timestamp,step,preview,status,duration_ms FROM trajectory_events
-      WHERE message_ref IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify(refs))
+    const calls = new Map<string, TrajectoryEvent>()
+    const rows = this.db.prepare(`SELECT id,message_ref,kind,timestamp,step,preview,status,duration_ms,
+      CASE WHEN kind='tool-result' OR (kind='tool-call' AND duration_ms IS NULL)
+        THEN json_extract(detail,'$.sections[#-1].text') END AS call_id
+      FROM trajectory_events WHERE kind NOT IN ('output','thinking') AND message_ref IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify(refs))
     for (const row of rows) {
       const ref = String(row.message_ref)
+      const callKey = typeof row.call_id === 'string' ? JSON.stringify([ref, row.step, row.call_id]) : undefined
+      const durationMs = row.duration_ms == null ? undefined : Number(row.duration_ms)
+      const status = (row.status ?? undefined) as TrajectoryEvent['status']
+      if (row.kind === 'tool-result' && callKey) {
+        const call = calls.get(callKey)
+        if (call) {
+          call.durationMs = durationMs ?? Math.max(0, Date.parse(String(row.timestamp)) - Date.parse(call.timestamp))
+          call.status = status
+          calls.delete(callKey)
+          continue
+        }
+      }
+      const event: TrajectoryEvent = { id: Number(row.id), kind: row.kind === 'tool-result' ? 'tool-call' : row.kind as TrajectoryEvent['kind'],
+        timestamp: String(row.timestamp), step: row.step == null ? undefined : Number(row.step),
+        preview: String(row.preview), status, durationMs }
+      if (row.kind === 'tool-call' && callKey) calls.set(callKey, event)
       const events = byMessage.get(ref) ?? []
-      events.push({ id: Number(row.id), kind: row.kind as TrajectoryEvent['kind'], timestamp: String(row.timestamp),
-        step: row.step == null ? undefined : Number(row.step), preview: String(row.preview),
-        status: (row.status ?? undefined) as TrajectoryEvent['status'], durationMs: row.duration_ms == null ? undefined : Number(row.duration_ms) })
+      events.push(event)
       byMessage.set(ref, events)
     }
     return byMessage
@@ -52,9 +70,32 @@ export class TrajectoryStore {
 
   detail(scope: ConversationScope, id: number, refs: string[]) {
     if (!refs.length) return
-    const row = this.db.prepare(`SELECT t.detail FROM trajectory_events t JOIN messages m ON m.ref=t.message_ref
+    const row = this.db.prepare(`SELECT t.kind,t.message_ref,t.step,t.duration_ms,t.detail FROM trajectory_events t JOIN messages m ON m.ref=t.message_ref
       WHERE t.id=? AND m.app_id=? AND m.kind=? AND m.target=? AND t.message_ref IN (SELECT value FROM json_each(?))`)
       .get(id, scope.appId, scope.kind, scope.target, JSON.stringify(refs))
-    return row ? JSON.parse(String(row.detail)) as TrajectoryDetail : undefined
+    if (!row) return
+    const detail = JSON.parse(String(row.detail)) as TrajectoryDetail
+    if (row.kind === 'request' && !detail.sections.some(section => section.label === '模型输出')) {
+      const responses = this.db.prepare(`SELECT kind,preview,CASE WHEN kind='output' THEN detail END AS detail FROM trajectory_events
+        WHERE message_ref=? AND step IS ? AND kind IN ('output','tool-call') AND id>? ORDER BY id`).all(row.message_ref, row.step, id)
+      const tools = responses.filter(response => response.kind === 'tool-call').map(response => String(response.preview))
+      if (row.duration_ms != null || responses.length) {
+        const text = responses.flatMap(response => response.detail == null ? [] : (JSON.parse(String(response.detail)) as TrajectoryDetail).sections).map(section => section.text).join('\n\n')
+        detail.sections.push(...modelOutputSections(text, tools))
+      }
+    }
+    if (row.kind === 'tool-call' && row.duration_ms == null) {
+      const callId = detail.sections.at(-1)
+      if (callId?.label !== '调用 ID') return detail
+      const result = this.db.prepare(`SELECT detail FROM trajectory_events
+        WHERE message_ref=? AND step IS ? AND kind='tool-result' AND id>? AND json_extract(detail,'$.sections[#-1].text')=?
+        ORDER BY id LIMIT 1`).get(row.message_ref, row.step, id, callId.text)
+      if (result) {
+        const { sections, images } = JSON.parse(String(result.detail)) as TrajectoryDetail
+        detail.sections.push(...sections.slice(1, -1))
+        detail.images = images
+      }
+    }
+    return detail
   }
 }

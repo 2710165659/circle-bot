@@ -64,7 +64,7 @@ async function switchView() {
         <button type="button" class="history-view-toggle" :aria-label="trajectory ? '切换到 QQ 视图' : '切换到轨迹列表'" :title="trajectory ? '切换到 QQ 视图' : '切换到轨迹列表'" @click="switchView">
           <NavIcon :name="trajectory ? 'messages' : 'trajectory'" />
         </button>
-        <div ref="log" class="min-h-0 flex-1 overflow-y-auto" aria-label="消息列表" tabindex="0">
+        <div ref="log" class="min-h-0 flex-1 overflow-y-auto" :class="{ 'trajectory-log': trajectory }" :aria-label="trajectory ? '模型轨迹' : '消息列表'" tabindex="0">
           <template v-if="trajectory">
             <p v-if="trajectoryError" class="px-3 py-2 pr-14 text-sm text-error" role="alert">{{ trajectoryError }}</p>
             <HistoryTrajectory v-if="entries?.length" :key="`${selected.kind}:${selected.id}`" :entries="entries" :contact="selected" />
@@ -85,6 +85,7 @@ async function switchView() {
 <style scoped>
 .chat-main { position: relative; }
 .chat-main-trajectory { background: var(--color-base-100); }
+.trajectory-log { container-type: inline-size; scrollbar-width: thin; scrollbar-color: #93a9c1 var(--color-base-200); }
 .history-view-toggle { position: absolute; z-index: 2; inset-block-start: .5rem; inset-inline-end: .75rem; display: grid; width: 2.3rem; height: 2.3rem; place-items: center; border: 1px solid var(--color-base-300); border-radius: .55rem; background: var(--color-base-100); color: #405774; box-shadow: 0 1px 2px rgb(15 23 42 / .08); cursor: pointer; }
 .history-view-toggle:hover { background: #eef4fc; color: #1e40af; }
 .history-view-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }

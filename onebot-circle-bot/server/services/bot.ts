@@ -20,7 +20,7 @@ import { QQBridge } from '../qqbot-mcp-bridge/QQBridge.js'
 import type { ScheduledMessages } from '../qqbot-mcp-bridge/ScheduledMessages.js'
 import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
 import { MCPRuntime } from '../qqbot-mcp-bridge/MCPRuntime.js'
-import { modelQuote } from '../storage/historyMessage.js'
+import { modelGroupMentions, modelMentionText } from '../storage/historyMessage.js'
 import { header, json, rawBody } from '../http/http.js'
 
 interface Dependencies {
@@ -42,8 +42,9 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     : undefined)
   let api = credentials ? new QQApi(credentials) : undefined
   const messages: Record<ReceivedMessage['kind'], LiveMessage[]> = { group: credentials ? store.recent(credentials.appId, 'group') : [], private: credentials ? store.recent(credentials.appId, 'private') : [] }
-  function recordMessage({ kind, targetOpenId, senderOpenId, message }: ReceivedMessage) {
+  function recordMessage(received: ReceivedMessage) {
     if (!credentials) return
+    const { kind, targetOpenId, senderOpenId, message } = received
     const images: LiveMessage['images'] = []
     const urls = new Set<string>()
     for (const attachment of Array.isArray(message.attachments) ? message.attachments : []) {
@@ -69,7 +70,8 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       timestamp: typeof message.timestamp === 'string' ? message.timestamp : '',
       images,
     }
-    const saved = store.save({ appId: credentials.appId, kind, target: targetOpenId }, entry, 'received', message)
+    const raw = received.kind === 'group' && received.mentionsBot ? { ...message, mentionsBot: true } : message
+    const saved = store.save({ appId: credentials.appId, kind, target: targetOpenId }, entry, 'received', raw)
     if (saved.inserted) appendMessage(kind, entry)
     return saved
   }
@@ -87,12 +89,13 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     const text = typeof received.message.content === 'string' ? received.message.content.trim() : ''
     const activeApi = api
     const activeGeneration = generation
+    const botId = latestAccount?.id ?? botConfig.active?.account.id
     const appId = credentials!.appId
     const scope = { appId, kind: received.kind, target: received.targetOpenId }
     if (!activeApi) return
     const createBridge = (signal: AbortSignal) => {
       const permission = new ConversationPermission(scope, activeApi, received.message.id, saved.ref, received.senderOpenId, signal, () => activeGeneration === generation && activeApi === api)
-      return new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(received.kind, message), schedules)
+      return new QQBridge(permission, store, { id: botId ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(received.kind, message), schedules)
     }
     const matchedCommand = text.match(/^\/(new|compile|compact)$/)?.[1]
     const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as Command | undefined
@@ -129,10 +132,18 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     }
     if (!aiConfig.settings) return
     const current = store.find(scope, saved.ref)
-    const quote = store.quote(scope, current)
-    if (!text && !received.message.attachments?.length && !quote) return
+    const quote = store.modelQuote(scope, current, botId)
+    const inputText = text || (received.message.attachments?.length ? '[附件消息]' : '')
+    const modelText = modelMentionText(inputText, current, botId)
+    if (!modelText && !quote) return
     const name = (received.kind === 'group' ? received.message.author.member_nickname : undefined) || received.message.author.username || '用户'
-    const context = JSON.stringify({ name, ref: saved.ref, time: current.timestamp, text: text || (received.message.attachments?.length ? '[附件消息]' : ''), quote: modelQuote(quote) })
+    const context = JSON.stringify({
+      name, ref: saved.ref, time: current.timestamp,
+      member_openid: received.kind === 'group' ? received.senderOpenId : undefined,
+      text: modelText,
+      mentions: received.kind === 'group' ? modelGroupMentions(current, botId) : undefined,
+      quote,
+    })
     void groupAgent.enqueue(scope, { text: context, ref: saved.ref, imageUrls: current.images.map(image => image.url) }, async (history, signal, newInputCount) => {
       if (!aiConfig.settings) return []
       const bridge = createBridge(signal)

@@ -28,7 +28,7 @@ export class QQBridge {
     this.permission.check()
     try {
       if (name === 'qq_send') return await this.send(sendSchema.parse(args))
-      if (name === 'qq_history') return this.store.query(this.permission.scope, historySchema.parse(args))
+      if (name === 'qq_history') return this.store.query(this.permission.scope, historySchema.parse(args), this.account.id)
       if (name === historyImageToolName) return await this.viewHistoryImage(historyImageSchema.parse(args), signal)
       if (name === 'qq_send_image' || name === 'qq_send_file') {
         return await this.sendAttachment(attachmentSchema.parse(args), name === 'qq_send_image' ? 1 : 4)

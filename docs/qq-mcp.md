@@ -8,7 +8,7 @@
     "type": "function",
     "function": {
       "name": "qq_send",
-      "description": "向当前会话发送消息，可引用一条消息。",
+      "description": "向当前会话发送消息，可引用一条消息。群聊中可在 text 正文的任意位置插入 <qqbot-at-user id=\"群成员的 member_openid\" /> 来 @ 该成员，可插入多个标签。使用输入消息或 qq_history 的 member_openid（发送者）或 mentions（被提及成员）中的实际值。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -297,6 +297,8 @@
 
 ## 调用消息
 
+群聊中的 `qq_send` 调用可以把 `<qqbot-at-user id="群成员的 member_openid" />` 插入 `text` 的任意位置，同一条消息可以 @ 多名成员。成员 ID 来自群消息输入或 `qq_history` 返回的 `member_openid`（发送者）和 `mentions[].member_openid`（被提及成员）。[QQ 官方文本交互文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/text-chain.html)
+
 ```json
 {
   "role": "assistant",
@@ -307,7 +309,7 @@
       "type": "function",
       "function": {
         "name": "qq_send",
-        "arguments": "{\"text\":\"**收到**，谢谢。\",\"reference\":\"m_cc4f4209-b7cc-4f50-92cf-a5f804cd22f4\"}"
+        "arguments": "{\"text\":\"辛苦 <qqbot-at-user id=\\\"11111111111111111111111111111111\\\" /> 看一下，再请 <qqbot-at-user id=\\\"22222222222222222222222222222222\\\" /> 确认。\",\"reference\":\"m_cc4f4209-b7cc-4f50-92cf-a5f804cd22f4\"}"
       }
     },
     {
@@ -406,7 +408,7 @@
   },
   {
     "role": "tool",
-    "content": "{\"messages\":[{\"ref\":\"m_cc4f4209-b7cc-4f50-92cf-a5f804cd22f4\",\"time\":\"2026-12-02T12:00:00+08:00\",\"name\":\"小明\",\"direction\":\"received\",\"text\":\"部署完成\",\"files\":[{\"name\":\"result.png\",\"type\":\"image/png\",\"url\":\"https://example.com/result.png\"}]}],\"next\":\"m_cc4f4209-b7cc-4f50-92cf-a5f804cd22f4\"}",
+    "content": "{\"messages\":[{\"ref\":\"m_cc4f4209-b7cc-4f50-92cf-a5f804cd22f4\",\"time\":\"2026-12-02T12:00:00+08:00\",\"name\":\"小明\",\"direction\":\"received\",\"member_openid\":\"11111111111111111111111111111111\",\"text\":\"部署完成，请 <@22222222222222222222222222222222> 确认。\",\"mentions\":[{\"member_openid\":\"22222222222222222222222222222222\",\"name\":\"小红\"}],\"files\":[{\"name\":\"result.png\",\"type\":\"image/png\",\"url\":\"https://example.com/result.png\"}]}],\"next\":\"m_cc4f4209-b7cc-4f50-92cf-a5f804cd22f4\"}",
     "tool_call_id": "call_7"
   },
   {

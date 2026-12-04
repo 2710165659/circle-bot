@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { z } from 'zod'
 import { writeConfig } from './writeConfig.js'
 import { fallbackNames, isFallback } from '../../shared/ConversationContact.js'
-import { defaultPrompts } from '../../shared/defaultPrompts.js'
+import { defaultPrompts, isFormerDefaultPrompt } from '../../shared/defaultPrompts.js'
 import { mcpToolKey } from '../qqbot-mcp-bridge/MCPConfig.js'
 import { historyImageToolName } from '../qqbot-mcp-bridge/tools.js'
 
@@ -24,15 +24,6 @@ const legacySettings = z.object({ prompt, commands: z.object({ new: z.boolean(),
 const legacySchema = z.object({ group: legacySettings, private: legacySettings })
 export type Command = keyof z.infer<typeof commands>
 
-const formerIdentity = '你是 Circle Bot，可使用已授权的 QQ 工具回复。'
-const formerPrompts = {
-  group: [
-    `${formerIdentity}按需回复，未提及你时可以保持安静。`,
-    '你是 Circle Bot，可使用 QQ 工具回复。群聊中只有有人明确提及你或明显在与你对话时，才针对该人或相关事件回复，未被提及且无明显对话指向时保持安静、不主动发消息。',
-    '你是 Circle Bot，当前处于QQ群聊环境中，应使用 QQ 相关工具回复。',
-  ],
-  private: [formerIdentity, '你是 Circle Bot，可使用 QQ 工具回复。'],
-}
 const defaultIds = ['group', 'private'] as const
 const historyImageKey = mcpToolKey('qq', historyImageToolName)
 
@@ -84,7 +75,7 @@ export class ConversationConfig {
       }
       for (const kind of defaultIds) {
         const savedPrompt = this.settings.prompts[kind]
-        if (savedPrompt === undefined || (savedPrompt !== null && formerPrompts[kind].includes(savedPrompt))) {
+        if (savedPrompt === undefined || (savedPrompt !== null && isFormerDefaultPrompt(kind, savedPrompt))) {
           this.settings.prompts[kind] = defaultPrompts[kind]
         }
       }
@@ -125,8 +116,12 @@ export class ConversationConfig {
   }
 
   async write(settings = this.settings) {
-    await writeConfig(this.file, JSON.stringify({ version: 2, ...settings }, null, 2))
-    this.settings = settings
+    const prompts = { ...settings.prompts }
+    for (const kind of defaultIds) {
+      if (prompts[kind] === defaultPrompts[kind]) delete prompts[kind]
+    }
+    await writeConfig(this.file, JSON.stringify({ version: 2, ...settings, prompts }, null, 2))
+    this.settings = { ...settings, prompts: { ...defaultPrompts, ...prompts } }
   }
 
   async assign(value: unknown) {

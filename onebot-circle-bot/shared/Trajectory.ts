@@ -1,6 +1,6 @@
 import type { HistoryMessage } from './LiveMessage.js'
 
-export type TrajectoryKind = 'prompt' | 'request' | 'thinking' | 'output' | 'tool-call' | 'tool-result' | 'command' | 'error'
+export type TrajectoryKind = 'prompt' | 'request' | 'tool-call' | 'command' | 'error'
 
 export interface TrajectoryEvent {
   id: number

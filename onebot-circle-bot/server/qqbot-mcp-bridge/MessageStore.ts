@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { HistoryMessage, LiveMessage } from '../../shared/LiveMessage.js'
-import { historyMessage, messageAttachments, messageReferences, modelQuote, quotePreview, quoteReference } from '../storage/historyMessage.js'
+import { historyMessage, messageAttachments, messageReferences, modelGroupMentions, modelMentionText, modelQuote, quotePreview, quoteReference } from '../storage/historyMessage.js'
 import { TrajectoryStore } from '../storage/TrajectoryStore.js'
 
 export interface ConversationScope {
@@ -135,6 +135,11 @@ export class MessageStore {
     if (reference) return quotePreview(message, reference, this.references(scope, [message]).get(reference))
   }
 
+  modelQuote(scope: ConversationScope, message: StoredMessage, botId?: string) {
+    const reference = quoteReference(message)
+    if (reference) return modelQuote(message, reference, this.references(scope, [message]).get(reference), botId)
+  }
+
   private references(scope: ConversationScope, messages: StoredMessage[]) {
     const references = new Map<string, StoredMessage>()
     for (const message of messages) for (const ref of messageReferences(message)) {
@@ -154,7 +159,7 @@ export class MessageStore {
     return references
   }
 
-  query(scope: ConversationScope, query: HistoryQuery) {
+  query(scope: ConversationScope, query: HistoryQuery, botId?: string) {
     const where = ['app_id=?', 'kind=?', 'target=?']
     const values: (string | number)[] = [scope.appId, scope.kind, scope.target]
     if (query.query) { where.push("text LIKE ? ESCAPE '\\'"); values.push(`%${query.query.replace(/[\\%_]/g, '\\$&')}%`) }
@@ -180,18 +185,18 @@ export class MessageStore {
     const hasMore = rows.length > limit
     const selected = rows.slice(0, limit).map(row => this.decode(row))
     const references = this.references(scope, selected)
-    const items = selected.reverse().map(message => ({
-      ref: message.ref, time: message.timestamp, name: message.nickname, direction: message.direction,
-      text: message.text.slice(0, 2000), recalled: message.recalled || undefined,
-      files: messageAttachments(message).map(({ name, type, url, image }) => ({ name, type, url, image })),
-      quote: this.modelQuote(message, references),
-    }))
+    const items = selected.reverse().map(message => {
+      const reference = quoteReference(message)
+      return {
+        ref: message.ref, time: message.timestamp, name: message.nickname, direction: message.direction,
+        member_openid: scope.kind === 'group' && message.direction === 'received' ? message.sender : undefined,
+        text: modelMentionText(message.text, message, botId).slice(0, 2000), recalled: message.recalled || undefined,
+        mentions: scope.kind === 'group' ? modelGroupMentions(message, botId) : undefined,
+        files: messageAttachments(message).map(({ name, type, url, image }) => ({ name, type, url, image })),
+        quote: reference && !message.recalled ? modelQuote(message, reference, references.get(reference), botId) : undefined,
+      }
+    })
     return { messages: items, next: hasMore ? selected[0]?.ref : undefined }
-  }
-
-  private modelQuote(message: StoredMessage, references: ReadonlyMap<string, StoredMessage>) {
-    const reference = quoteReference(message)
-    if (reference && !message.recalled) return modelQuote(quotePreview(message, reference, references.get(reference)))
   }
 
   markRecalled(scope: ConversationScope, ref: string) {

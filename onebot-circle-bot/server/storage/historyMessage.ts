@@ -52,15 +52,43 @@ export function quoteReference(message: StoredMessage) {
   return array(message.raw.msg_elements).map(element => string(element.msg_idx)).find(id => id && !own.includes(id))
 }
 
-function displayText(text: string, message: StoredMessage, nameOf: (id: string) => string | undefined) {
+const mentionPattern = /<@!?([\w-]+)>|<qqbot-at-user\s+id="([\w-]+)"\s*\/>|<qqbot-at-everyone\s*\/>/g
+const botMention = '<@该消息提及了你>'
+
+function mentionName(mention?: Record<string, unknown>) {
+  return string(mention?.member_nickname) ?? string(mention?.username)
+}
+
+export function modelGroupMentions(message: StoredMessage, botId?: string) {
+  const members = new Map<string, { member_openid: string; name?: string }>()
+  for (const mention of array(message.raw.mentions)) {
+    const memberId = string(mention.member_openid)
+    if (!memberId || mention.scope === 'all' || mention.is_you === true || memberId === botId || (botId && mention.id === botId)) continue
+    members.set(memberId, { member_openid: memberId, name: mentionName(mention) })
+  }
+  return members.size ? [...members.values()] : undefined
+}
+
+function displayText(text: string, message: StoredMessage, nameOf: (id: string) => string | undefined = () => undefined) {
   const mentions = array(message.raw.mentions)
-  return text.replace(/<@!?([\w-]+)>/g, (_, id: string) => {
+  return text.replace(mentionPattern, (_, incomingId: string | undefined, markdownId: string | undefined) => {
+    const id = incomingId ?? markdownId ?? 'all'
     const mention = mentions.find(item => item.id === id || item.member_openid === id)
-    return `@${id === 'all' || mention?.scope === 'all' ? '全体成员' : string(mention?.member_nickname) ?? string(mention?.username) ?? nameOf(id) ?? (mention?.is_you ? 'Circle Bot' : '未知成员')}`
+    return `@${id === 'all' || mention?.scope === 'all' ? '全体成员' : mentionName(mention) ?? nameOf(id) ?? (mention?.is_you ? 'Circle Bot' : '未知成员')}`
   })
 }
 
-export function quotePreview(message: StoredMessage, reference: string, quoted?: StoredMessage, nameOf: (id: string) => string | undefined = () => undefined): HistoryQuote {
+export function modelMentionText(text: string, message: StoredMessage, botId?: string) {
+  const mentions = array(message.raw.mentions).filter(mention => mention.is_you === true && mention.scope !== 'all')
+  const formatted = text.replace(mentionPattern, (tag, incomingId: string | undefined, markdownId: string | undefined) => {
+    const id = incomingId ?? markdownId
+    const isSelf = id && id !== 'all' && (id === botId || mentions.some(mention => mention.id === id || mention.member_openid === id))
+    return isSelf ? botMention : tag
+  })
+  return message.raw.mentionsBot === true && !formatted.includes(botMention) ? `${botMention} ${formatted}`.trimEnd() : formatted
+}
+
+export function quotePreview(message: StoredMessage, reference: string, quoted?: StoredMessage, formatText = displayText): HistoryQuote {
   const author = quoted && !['', quoted.sender, '未提供昵称'].includes(quoted.nickname) ? quoted.nickname : undefined
   if (quoted?.recalled) return { ref: quoted.ref, author, text: '消息已撤回' }
   const elements = array(message.raw.msg_elements)
@@ -70,15 +98,14 @@ export function quotePreview(message: StoredMessage, reference: string, quoted?:
   const files = quoted ? messageAttachments(quoted) : []
   const previewFiles = files.length ? files : attachments(element?.attachments)
   return {
-    ref: quoted?.ref, author, text: text ? displayText(text, originalText && quoted ? quoted : message, nameOf).trim() : undefined,
+    ref: quoted?.ref, author, text: text ? formatText(text, originalText && quoted ? quoted : message).trim() : undefined,
     attachments: previewFiles.length ? previewFiles : undefined,
     unavailable: !quoted && !text && !previewFiles.length ? true : undefined,
   }
 }
 
-export function modelQuote(quote: HistoryQuote | undefined) {
-  if (!quote) return
-  const { attachments, ...preview } = quote
+export function modelQuote(message: StoredMessage, reference: string, quoted?: StoredMessage, botId?: string) {
+  const { attachments, ...preview } = quotePreview(message, reference, quoted, (text, source) => modelMentionText(text, source, botId))
   return { ...preview, files: attachments?.map(({ name, image }) => ({ name, image })) }
 }
 
@@ -86,5 +113,6 @@ export function historyMessage(message: StoredMessage, byReference: ReadonlyMap<
   const { ref, raw, ...item } = message
   const reference = quoteReference(message)
   const nickname = item.nickname === item.sender ? '未知成员' : item.nickname
-  return { ...item, nickname, text: displayText(item.text, message, nameOf), attachments: messageAttachments(message), quote: reference ? quotePreview(message, reference, byReference.get(reference), nameOf) : undefined }
+  return { ...item, nickname, text: displayText(item.text, message, nameOf), attachments: messageAttachments(message),
+    quote: reference ? quotePreview(message, reference, byReference.get(reference), (text, source) => displayText(text, source, nameOf)) : undefined }
 }

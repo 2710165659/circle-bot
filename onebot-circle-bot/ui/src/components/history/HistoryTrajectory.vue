@@ -10,19 +10,34 @@ import { messageText, messageTime } from './historyMessageDisplay.js'
 const props = defineProps<{ entries: TrajectoryContextEntry[]; contact: ConversationContact }>()
 const opened = ref<string>()
 const detailsId = useId()
-const labels = { prompt: '系统提示词', request: '模型请求', thinking: '模型思考', output: '模型输出', 'tool-call': '工具调用', 'tool-result': '工具返回', command: '会话命令', error: '执行异常' } satisfies Record<TrajectoryKind, string>
+const labels = { prompt: '系统提示词', request: '模型请求', 'tool-call': '工具调用', command: '会话命令', error: '执行异常' } satisfies Record<TrajectoryKind, string>
 
 type Row = { key: string; timestamp: string } & (
-  { kind: 'message'; message: HistoryMessage } | { kind: 'event'; event: TrajectoryEvent } | { kind: 'summary'; text: string }
+  { kind: 'message'; message: HistoryMessage } | { kind: 'event'; event: TrajectoryEvent; caption: string } | { kind: 'summary'; text: string }
 )
-const rows = computed(() => props.entries.flatMap<Row>(entry => {
-  if (entry.kind === 'summary') return [{ ...entry, key: `summary:${entry.timestamp}` }]
-  const { message, events } = entry
-  return [
-    { kind: 'message', key: `message:${message.id}`, timestamp: message.timestamp, message },
-    ...events.map(event => ({ kind: 'event' as const, key: `event:${event.id}`, timestamp: event.timestamp, event })),
-  ]
-}))
+const rows = computed(() => {
+  const result: Row[] = []
+  let firstInput = 0
+  for (const entry of props.entries) {
+    if (entry.kind === 'summary') {
+      result.push({ ...entry, key: `summary:${entry.timestamp}` })
+      firstInput = result.length
+      continue
+    }
+    const { message, events } = entry
+    if (message.direction === 'sent') {
+      firstInput = result.length
+      continue
+    }
+    const [firstEvent, ...laterEvents] = events
+    const startsWithPrompt = firstEvent?.kind === 'prompt'
+    if (startsWithPrompt) result.splice(firstInput, 0, eventRow(firstEvent))
+    result.push({ kind: 'message', key: `message:${message.id}`, timestamp: message.timestamp, message })
+    for (const event of startsWithPrompt ? laterEvents : events) result.push(eventRow(event))
+    if (events.length) firstInput = result.length
+  }
+  return result
+})
 
 function preview(message: HistoryMessage) {
   const { recalled, attachments, quote } = message
@@ -30,12 +45,16 @@ function preview(message: HistoryMessage) {
   return messageText(message) || attachments.map(file => file.name).join('、') || quote?.text || (quote ? '引用消息' : '暂无可展示内容')
 }
 
-function eventMeta(event: TrajectoryEvent) {
-  const parts = []
-  if (event.kind === 'request') parts.push(`第 ${event.step} 步`)
-  if (event.durationMs !== undefined) parts.push(event.durationMs >= 1000 ? `${(event.durationMs / 1000).toFixed(2)} s` : `${Math.round(event.durationMs)} ms`)
+function eventRow(event: TrajectoryEvent): Row {
+  const parts = [labels[event.kind]]
+  if (event.durationMs !== undefined) {
+    const duration = event.durationMs
+    parts.push(event.kind === 'request'
+      ? `${(duration / 1000).toFixed(duration >= 1000 ? 2 : 3)} s`
+      : `${Math.round(duration)} ms`)
+  }
   if (event.status) parts.push(event.status === 'error' ? '失败' : '已中断')
-  return parts.join(' · ')
+  return { kind: 'event', key: `event:${event.id}`, timestamp: event.timestamp, event, caption: parts.join(' · ') }
 }
 
 async function toggleDetails(id: string, event: MouseEvent) {
@@ -56,14 +75,16 @@ async function toggleDetails(id: string, event: MouseEvent) {
     <tbody>
       <template v-for="row in rows" :key="row.key">
         <tr class="trajectory-row" :data-kind="row.kind === 'event' ? row.event.kind : row.kind" :data-open="opened === row.key" @click="toggleDetails(row.key, $event)">
-          <td><time :datetime="row.timestamp">{{ messageTime(row.timestamp) }}</time></td>
+          <td>
+            <time :datetime="row.timestamp" :title="messageTime(row.timestamp)">
+              <span v-for="(part, index) in messageTime(row.timestamp).split(' ')" :key="index" :class="{ 'trajectory-date': index === 0 }">{{ part }}{{ index === 0 ? ' ' : '' }}</span>
+            </time>
+          </td>
           <td v-if="row.kind === 'message'">
-            <span class="trajectory-direction" :data-direction="row.message.direction">{{ row.message.direction === 'sent' ? '发出' : '收到' }}</span>
-            <span class="trajectory-sender truncate" :title="row.message.nickname">{{ row.message.nickname }}</span>
+            <span class="trajectory-event-label" :title="`收到 · ${row.message.nickname}`">收到 · {{ row.message.nickname }}</span>
           </td>
           <td v-else-if="row.kind === 'event'">
-            <span class="trajectory-event-label">{{ labels[row.event.kind] }}</span>
-            <span v-if="eventMeta(row.event)" class="trajectory-direction block whitespace-normal" :class="{ 'text-error': row.event.status === 'error' }">{{ eventMeta(row.event) }}</span>
+            <span class="trajectory-event-label" :title="row.caption">{{ row.caption }}</span>
           </td>
           <td v-else><span class="trajectory-event-label">上下文摘要</span></td>
           <td>
@@ -86,32 +107,32 @@ async function toggleDetails(id: string, event: MouseEvent) {
 </template>
 
 <style scoped>
-.history-trajectory { width: 100%; table-layout: fixed; border-spacing: 0; font-size: .875rem; }
+.history-trajectory { --trajectory-header-height: 3.35rem; width: 100%; table-layout: fixed; border-spacing: 0; font-size: .875rem; }
 .trajectory-time { width: 8.5rem; }
-.trajectory-event { width: 10rem; }
-.history-trajectory th { position: sticky; top: 0; z-index: 1; height: 3.35rem; border-bottom: 1px solid var(--color-base-300); padding: 0 .9rem; background: var(--color-base-200); color: #53667e; font-size: .75rem; font-weight: 600; text-align: left; }
+.trajectory-event { width: 11.75rem; }
+.history-trajectory th { position: sticky; top: 0; z-index: 1; height: var(--trajectory-header-height); border-bottom: 1px solid var(--color-base-300); padding: 0 .9rem; background: var(--color-base-200); color: #53667e; font-size: .75rem; font-weight: 600; text-align: left; }
 .history-trajectory td { height: 2.8rem; border-bottom: 1px solid var(--color-base-300); padding: .3rem .9rem; }
 .trajectory-row { cursor: pointer; }
 .trajectory-row:hover, .trajectory-row:focus-within, .trajectory-row[data-open=true] { background: #eef4fc; }
-.trajectory-row time { color: #53667e; font-size: .75rem; font-variant-numeric: tabular-nums; }
-.trajectory-direction { color: #53667e; font-size: .7rem; white-space: nowrap; }
-.trajectory-direction[data-direction=sent] { color: #1e40af; }
-.trajectory-sender { display: block; font-size: .8rem; font-weight: 600; }
-.trajectory-event-label { display: block; color: #405774; font-size: .8rem; font-weight: 600; }
-.trajectory-row:not([data-kind=message]) td:first-child { border-inline-start: 2px solid #d4e3f5; }
-.trajectory-row[data-kind=request] { background: #edf4fd; }
-.trajectory-row[data-kind=tool-call] .trajectory-event-label, .trajectory-row[data-kind=tool-result] .trajectory-event-label { color: #1e40af; }
+.trajectory-row time { color: #53667e; font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trajectory-event-label { display: block; overflow: hidden; color: var(--event-color, #405774); font-size: .8rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+.trajectory-row[data-kind=message] { --event-color: #334e74; }
+.trajectory-row[data-kind=prompt] { --event-color: #703d91; }
+.trajectory-row[data-kind=request] { --event-color: var(--color-primary); }
+.trajectory-row[data-kind=tool-call] { --event-color: var(--color-info); }
+.trajectory-row[data-kind=command] { --event-color: #8b426a; }
+.trajectory-row[data-kind=error] { --event-color: var(--color-error); }
 .trajectory-expand { display: flex; min-height: 2rem; width: 100%; align-items: center; justify-content: space-between; gap: .4rem; border-radius: .25rem; text-align: left; cursor: pointer; }
 .trajectory-expand svg { margin-left: auto; color: #53667e; }
 .trajectory-expand[aria-expanded=true] svg { transform: rotate(90deg); }
-.trajectory-detail { scroll-margin-top: 3.35rem; background: #f7faff; }
+.trajectory-detail { scroll-margin-top: var(--trajectory-header-height); background: #f7faff; }
 .history-trajectory .trajectory-detail td { padding: .85rem .9rem; overflow-wrap: anywhere; }
 .trajectory-detail :deep(.history-message-text + .chat-files) { margin-top: .4rem; }
-@media (width < 40rem) {
-  .trajectory-time { width: 4.25rem; }
-  .trajectory-event { width: 5.4rem; }
-  .history-trajectory th { height: 2.2rem; }
+@container (width < 40rem) {
+  .history-trajectory { --trajectory-header-height: 2.9rem; }
+  .trajectory-time { width: 4.65rem; }
+  .trajectory-event { width: 11rem; }
   .history-trajectory th, .history-trajectory td { padding-inline: .55rem; }
-  .trajectory-detail { scroll-margin-top: 2.2rem; }
+  .trajectory-date { display: none; }
 }
 </style>
