@@ -1,10 +1,11 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { aiProvider } from '../../shared/AIProviders.js'
 import type { AIProtocol } from '../../shared/AIProviders.js'
 
 export interface AISettings {
+  id: string
   protocol: AIProtocol
   baseUrl: string
   model: string
@@ -20,27 +21,24 @@ export interface AISettings {
 }
 
 export class AIConfig {
-  settings: AISettings | undefined
+  entries: AISettings[] = []
   readonly file = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config', 'ai.json')
 
   async load() {
     try {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
-      if (saved?.model) this.settings = this.parse(saved)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
+      if (!Array.isArray(saved)) throw new Error('模型配置格式错误。')
+      this.entries = saved.map(value => this.parse(value))
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
   }
 
-  publicSettings() {
-    if (!this.settings) return null
-    const { apiKey, ...settings } = this.settings
-    return { ...settings, hasApiKey: !!apiKey }
-  }
+  publicSettings() { return this.entries.map(({ apiKey, ...settings }) => ({ ...settings, hasApiKey: !!apiKey })) }
+  get(id: string) { return this.entries.find(entry => entry.id === id) }
 
   parse(value: unknown, requireModel = true): AISettings {
-    if (!value || typeof value !== 'object') throw new Error('AI 配置格式错误。')
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('AI 配置格式错误。')
     const input = value as Record<string, unknown>
+    const id = typeof input.id === 'string' && /^[\w-]{1,80}$/.test(input.id) ? input.id : randomUUID()
     const provider = aiProvider(String(input.protocol))
     if (typeof input.baseUrl !== 'string' || typeof input.model !== 'string' || typeof input.apiKey !== 'string') throw new Error('请完整填写 AI 接入配置。')
     let url: URL
@@ -64,35 +62,35 @@ export class AIConfig {
     if (!['off', 'low', 'medium', 'high'].includes(String(reasoning))) throw new Error('请选择有效的思考强度。')
     const parameters = input.parameters ?? {}
     if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > 16_384) throw new Error('自定义参数需要是 JSON 对象。')
-    const reserved = new Set([
-      'messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions',
-      'tools', 'tool_choice', 'toolChoice', 'toolConfig', 'model', 'stream', 'stream_options',
-      'previous_response_id', 'conversation', 'cachedContent', 'cached_content', 'context_management',
-      '__proto__', 'constructor', 'prototype', 'generationConfig', 'generation_config', 'config',
-      'httpOptions', 'abortSignal', 'maxOutputTokens', 'topP', 'thinkingConfig', 'max_tokens',
-      'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'thinking', 'reasoning', 'reasoning_effort',
-    ])
+    const reserved = new Set(['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions', 'tools', 'tool_choice', 'toolChoice', 'toolConfig', 'model', 'stream', 'stream_options', 'previous_response_id', 'conversation', 'cachedContent', 'cached_content', 'context_management', '__proto__', 'constructor', 'prototype', 'generationConfig', 'generation_config', 'config', 'httpOptions', 'abortSignal', 'maxOutputTokens', 'topP', 'thinkingConfig', 'max_tokens', 'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'thinking', 'reasoning', 'reasoning_effort'])
     if (Object.keys(parameters).some(key => reserved.has(key))) throw new Error('自定义参数包含受管理字段，请使用上方对应设置。')
     const baseUrl = url.href.replace(/\/$/, '')
-    const savedKey = this.settings?.protocol === provider.id && this.settings.baseUrl === baseUrl ? this.settings.apiKey : ''
-    return {
-      protocol: provider.id, baseUrl, model,
-      apiKey: input.apiKey.trim() || savedKey,
-      maxTokens, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>,
-      completionMode: completionMode as AISettings['completionMode'], multimodal,
-    }
+    const saved = this.entries.find(entry => entry.id === id)
+    const apiKey = input.apiKey.trim() || (saved?.protocol === provider.id && saved.baseUrl === baseUrl ? saved.apiKey : '')
+    if (!apiKey) throw new Error('请填写 API Key。')
+    return { id, protocol: provider.id, baseUrl, model, apiKey, maxTokens, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>, completionMode: completionMode as AISettings['completionMode'], multimodal }
   }
 
-  async save(settings: AISettings | undefined) {
+  parseInput(value: unknown, requireModel = true) { return this.parse(value, requireModel) }
+
+  async save(settings: AISettings[]) {
     const directory = resolve(this.file, '..')
     await mkdir(directory, { recursive: true })
     const temporary = resolve(directory, `.ai-${randomUUID()}.tmp`)
     try {
-      await writeFile(temporary, JSON.stringify(settings ?? null, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+      await writeFile(temporary, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
       await rename(temporary, this.file)
-      this.settings = settings
-    } finally {
-      await rm(temporary, { force: true })
-    }
+      this.entries = settings
+    } finally { await rm(temporary, { force: true }) }
   }
+
+  async saveOne(value: unknown) {
+    const id = value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string' ? (value as { id: string }).id : randomUUID()
+    const parsed = this.parse({ ...(value as object), id })
+    if (this.entries.some(entry => entry.id === parsed.id) && !(value as { id?: unknown }).id) throw new Error('模型标识重复。')
+    await this.save(this.entries.some(entry => entry.id === parsed.id) ? this.entries.map(entry => entry.id === parsed.id ? parsed : entry) : [...this.entries, parsed])
+    return parsed
+  }
+
+  async remove(id: string) { await this.save(this.entries.filter(entry => entry.id !== id)) }
 }

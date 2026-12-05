@@ -1,5 +1,5 @@
 import type { TrajectoryContextEntry } from '../../shared/Trajectory.js'
-import type { ConversationScope, MessageStore } from '../qqbot-mcp-bridge/MessageStore.js'
+import type { ConversationScope, MessageStore } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 import type { ChatEntry } from './GroupAgent.js'
 
 export function contextReferences(context: readonly ChatEntry[]) {

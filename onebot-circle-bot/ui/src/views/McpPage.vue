@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
-import { builtInTools, discoverMcp, mcpSettings, saveMcpSettings } from '../api/settings.js'
+import { builtInTools, deepSeekSettings, discoverMcp, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
 import FloatingAdd from '../components/FloatingAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import type { McpEntry, Tool } from '../types/settings.js'
@@ -16,12 +16,16 @@ const draft = ref<McpEntry>()
 const deleting = ref(false)
 const headers = ref('')
 const clearHeaders = ref(false)
+const deepSeek = ref({ baseUrl: 'https://api.deepseek.com', hasApiKey: false })
+const deepSeekDraft = ref({ baseUrl: 'https://api.deepseek.com', apiKey: '' })
+const deepSeekDialog = ref<HTMLDialogElement>()
 
 onMounted(async () => {
   try {
-    const [settings, builtin] = await Promise.all([mcpSettings(), builtInTools()])
+    const [settings, builtin, deepseek] = await Promise.all([mcpSettings(), builtInTools(), deepSeekSettings()])
     entries.value = settings.entries
     tools.value = builtin.tools
+    deepSeek.value = deepseek
   } catch (cause) { error.value = errorText(cause) }
 })
 
@@ -32,6 +36,23 @@ function open(entry?: McpEntry, remove = false) {
   clearHeaders.value = false
   localError.value = ''
   dialog.value?.showModal()
+}
+
+function openDeepSeekSettings() {
+  deepSeekDraft.value = { baseUrl: deepSeek.value.baseUrl, apiKey: '' }
+  localError.value = ''
+  deepSeekDialog.value?.showModal()
+}
+
+async function submitDeepSeekSettings() {
+  if (busy.value) return
+  busy.value = true
+  localError.value = ''
+  try {
+    deepSeek.value = await saveDeepSeekSettings(deepSeekDraft.value.baseUrl.trim(), deepSeekDraft.value.apiKey)
+    deepSeekDialog.value?.close()
+  } catch (cause) { localError.value = errorText(cause) }
+  finally { busy.value = false }
 }
 
 async function submit() {
@@ -67,15 +88,23 @@ async function discover(entry: McpEntry) {
   } catch (cause) { error.value = errorText(cause) }
   finally { busy.value = false }
 }
+
 </script>
 
 <template>
-  <SettingsPage class="pb-20" :error="error" :loading="!entries">
-    <article v-for="entry in entries" :key="entry.id" class="surface-panel">
-      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-base-300 p-5">
+  <SettingsPage class="mcp-page pb-20" :error="error" :loading="!entries">
+    <div v-if="entries" class="mcp-masonry">
+    <article v-for="entry in entries" :key="entry.id" class="mcp-card">
+      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-5">
         <div class="min-w-0">
           <h2 class="flex flex-wrap items-center gap-2 font-semibold">{{ entry.name }} <span class="badge badge-sm badge-soft" :class="entry.enabled ? 'badge-primary' : ''">{{ entry.transport === 'builtin' ? '内置' : entry.transport }}</span><span v-if="!entry.enabled" class="badge badge-sm">已停用</span></h2>
           <p v-if="entry.url" class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ entry.url }}</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span v-if="entry.id === 'deepseek' && !deepSeek.hasApiKey" class="text-xs text-error">请先设置 DeepSeek API Key</span>
+          <template v-if="entry.id === 'deepseek'">
+          <button class="btn btn-square btn-ghost btn-sm" aria-label="DeepSeek 设置" title="设置" @click="openDeepSeekSettings"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"/></svg></button>
+          </template>
         </div>
         <div v-if="entry.transport !== 'builtin'" class="flex flex-wrap gap-2">
           <button class="btn btn-sm" :disabled="busy" @click="discover(entry)">发现工具</button>
@@ -83,12 +112,12 @@ async function discover(entry: McpEntry) {
           <button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(entry, true)">删除</button>
         </div>
       </header>
-      <div v-if="entry.transport === 'builtin' || entry.catalog?.length" class="divide-y divide-base-300 px-5">
-        <div class="catalog-row settings-table-heading"><span>工具名称</span><span>说明</span></div>
-        <div v-for="tool in (entry.transport === 'builtin' ? tools : entry.catalog)" :key="tool.name" class="catalog-row"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
+      <div v-if="entry.id === 'deepseek' || entry.transport === 'builtin' || entry.catalog?.length" class="divide-y divide-slate-100 px-5">
+        <div v-for="tool in (entry.id === 'deepseek' ? [{ name: 'deepseek_search', description: '网页搜索' }, { name: 'deepseek_fetch', description: '网页抓取' }, { name: 'deepseek_ocr', description: 'OCR 文字识别' }] : entry.transport === 'builtin' ? tools : entry.catalog)" :key="tool.name" class="catalog-row"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
       </div>
       <p v-else class="p-5 text-sm text-base-content/70">{{ entry.catalog ? '该服务未提供工具。' : '点击「发现工具」查看该服务的工具列表。' }}</p>
     </article>
+    </div>
     <FloatingAdd label="添加 MCP" :disabled="!entries || busy" @click="open()" />
   </SettingsPage>
   <dialog ref="dialog" class="modal" aria-labelledby="mcp-dialog-title" @cancel="busy && $event.preventDefault()">
@@ -101,10 +130,28 @@ async function discover(entry: McpEntry) {
           <label class="field-label">服务地址<input v-model.trim="draft.url" class="input w-full" type="url" required placeholder="https://example.com/mcp"></label>
           <label class="field-label">请求头（JSON，可选）<textarea v-model="headers" class="textarea w-full" rows="3" :disabled="clearHeaders" :placeholder="draft.hasHeaders ? '已保存请求头，留空则保留' : '{&quot;Authorization&quot;: &quot;Bearer …&quot;}'"></textarea></label>
           <label v-if="draft.hasHeaders" class="label gap-2 text-base-content"><input v-model="clearHeaders" type="checkbox" class="checkbox checkbox-sm">清除已保存的请求头</label>
-          <label class="label gap-3 text-base-content"><input v-model="draft.enabled" type="checkbox" class="toggle toggle-primary">启用服务</label>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
       <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn" :class="deleting ? 'btn-error' : 'btn-primary'" :disabled="busy">{{ deleting ? '删除' : '保存' }}</button></div>
     </form>
   </dialog>
+  <dialog ref="deepSeekDialog" class="modal" aria-labelledby="deepseek-dialog-title" @cancel="busy && $event.preventDefault()">
+    <form class="modal-box" @submit.prevent="submitDeepSeekSettings">
+      <h2 id="deepseek-dialog-title" class="text-lg font-semibold">DeepSeek API 设置</h2>
+      <fieldset class="grid gap-4 pt-4" :disabled="busy">
+        <label class="field-label">Base URL<input v-model.trim="deepSeekDraft.baseUrl" class="input w-full" type="url" required placeholder="https://api.deepseek.com"></label>
+        <label class="field-label">API Key<input v-model="deepSeekDraft.apiKey" class="input w-full" type="password" :placeholder="deepSeek.hasApiKey ? '已保存，留空则保留现有密钥' : 'DeepSeek API Key'" autocomplete="new-password"></label>
+      </fieldset>
+      <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
+      <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="deepSeekDialog?.close()">取消</button><button class="btn btn-primary" :disabled="busy">保存</button></div>
+    </form>
+  </dialog>
 </template>
+
+<style scoped>
+.mcp-page :deep(.page-stack) { gap: 16px; }
+.mcp-masonry { columns: 1; column-gap: 16px; }
+.mcp-card { break-inside: avoid; margin: 0 0 16px; overflow: hidden; border: 1px solid #e8e8e4; border-radius: 12px; background: #fff; color: #20211f; }
+@media (min-width: 720px) { .mcp-masonry { columns: 2; } }
+@media (min-width: 1120px) { .mcp-masonry { columns: 3; } }
+</style>

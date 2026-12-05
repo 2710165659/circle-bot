@@ -7,26 +7,26 @@ import type { CurrentUser } from '../qqbot-sdk/model/CurrentUser.js'
 import type { EventMode, ManagementStatus } from '../../shared/ManagementStatus.js'
 import type { LiveMessage } from '../../shared/LiveMessage.js'
 import { imageUrl } from '../../shared/imageUrl.js'
-import type { BotConfig } from '../config/BotConfig.js'
+import type { BotConfig as AccountConfig } from '../config/BotConfig.js'
 import type { AIConfig } from '../custom-agent/AIConfig.js'
+import type { BotConfig } from '../custom-agent/BotConfig.js'
 import { generateReply } from '../custom-agent/GroupAgent.js'
 import type { GroupAgent } from '../custom-agent/GroupAgent.js'
 import { AgentTrajectory } from '../custom-agent/AgentTrajectory.js'
 import { contextReferences } from '../custom-agent/trajectoryContext.js'
-import type { Command, ConversationConfig } from '../custom-agent/ConversationConfig.js'
-import type { MessageStore } from '../qqbot-mcp-bridge/MessageStore.js'
-import { ConversationPermission } from '../qqbot-mcp-bridge/ConversationPermission.js'
-import { QQBridge } from '../qqbot-mcp-bridge/QQBridge.js'
-import type { ScheduledMessages } from '../qqbot-mcp-bridge/ScheduledMessages.js'
-import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
-import { MCPRuntime } from '../qqbot-mcp-bridge/MCPRuntime.js'
+import type { MessageStore } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
+import { ConversationPermission } from '../mcps/qqbot-mcp-bridge/ConversationPermission.js'
+import { QQBridge } from '../mcps/qqbot-mcp-bridge/QQBridge.js'
+import type { ScheduledMessages } from '../mcps/qqbot-mcp-bridge/ScheduledMessages.js'
+import type { MCPConfig } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
+import { MCPRuntime } from '../mcps/qqbot-mcp-bridge/MCPRuntime.js'
 import { modelGroupMentions, modelMentionText } from '../storage/historyMessage.js'
 import { header, json, rawBody } from '../http/http.js'
 
 interface Dependencies {
-  botConfig: BotConfig
+  accountConfig: AccountConfig
   aiConfig: AIConfig
-  conversationConfig: ConversationConfig
+  botConfig: BotConfig
   groupAgent: GroupAgent
   mcpConfig: MCPConfig
   schedules: ScheduledMessages
@@ -34,10 +34,10 @@ interface Dependencies {
   mode: EventMode
 }
 
-export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent, mcpConfig, schedules, store, mode }: Dependencies) {
+export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpConfig, schedules, store, mode }: Dependencies) {
   const environmentAppId = process.env.CIRCLE_QQ_AppID?.trim()
   const environmentSecret = process.env.CIRCLE_QQ_AppSecret?.trim()
-  let credentials: Credentials | undefined = botConfig.active ?? (!botConfig.hasConfiguration && environmentAppId && environmentSecret
+  let credentials: Credentials | undefined = accountConfig.active ?? (!accountConfig.hasConfiguration && environmentAppId && environmentSecret
     ? { appId: environmentAppId, clientSecret: environmentSecret }
     : undefined)
   let api = credentials ? new QQApi(credentials) : undefined
@@ -89,7 +89,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
     const text = typeof received.message.content === 'string' ? received.message.content.trim() : ''
     const activeApi = api
     const activeGeneration = generation
-    const botId = latestAccount?.id ?? botConfig.active?.account.id
+    const botId = latestAccount?.id ?? accountConfig.active?.account.id
     const appId = credentials!.appId
     const scope = { appId, kind: received.kind, target: received.targetOpenId }
     if (!activeApi) return
@@ -98,9 +98,10 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       return new QQBridge(permission, store, { id: botId ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(received.kind, message), schedules)
     }
     const matchedCommand = text.match(/^\/(new|compile|compact)$/)?.[1]
-    const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as Command | undefined
-    const groups = () => conversationConfig.groups(received.kind, received.targetOpenId)
-    if (commandName && conversationConfig.commandEnabled(commandName, groups())) {
+    const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as 'new' | 'compact' | undefined
+    const selectedBot = () => botConfig.resolve(received.kind, received.targetOpenId)
+    const groups = () => selectedBot() ? [selectedBot()!.id] : []
+    if (commandName && botConfig.commandEnabled(commandName, selectedBot())) {
       void groupAgent.command(scope, async (history, signal) => {
         const bridge = createBridge(signal)
         const trajectory = new AgentTrajectory(store.trajectory, saved.ref, [])
@@ -109,15 +110,16 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
           await bridge.send({ text: '已开启新对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '新对话已开启，确认消息发送失败。' })
           return []
         }
-        if (!history.length || !aiConfig.settings) {
+        const model = selectedBot()?.modelId ? aiConfig.get(selectedBot()!.modelId!) : undefined
+        if (!history.length || !model) {
           await bridge.send({ text: history.length ? '请先配置模型。' : '当前没有需要压缩的对话。' })
           return history
         }
         let summary: string
         try {
           const transcript = history.map(({ role, text, timestamp }) => ({ role, text, timestamp }))
-          const input: typeof history = aiConfig.settings.multimodal ? history : [{ role: 'user', text: JSON.stringify(transcript), timestamp: Date.now() }]
-          summary = await generateReply(aiConfig.settings, input, signal, undefined,
+          const input: typeof history = model.multimodal ? history : [{ role: 'user', text: JSON.stringify(transcript), timestamp: Date.now() }]
+          summary = await generateReply(model, input, signal, undefined,
             '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。', trajectory)
           if (!summary.trim() || summary === '[[NO_REPLY]]') throw new Error('摘要为空。')
         } catch (error) {
@@ -130,7 +132,9 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       })
       return
     }
-    if (!aiConfig.settings) return
+    const selected = selectedBot()
+    const activeModel = selected?.modelId ? aiConfig.get(selected.modelId) : undefined
+    if (!selected || !activeModel) return
     const current = store.find(scope, saved.ref)
     const quote = store.modelQuote(scope, current, botId)
     const inputText = text || (received.message.attachments?.length ? '[附件消息]' : '')
@@ -145,13 +149,14 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       quote,
     })
     void groupAgent.enqueue(scope, { text: context, ref: saved.ref, imageUrls: current.images.map(image => image.url) }, async (history, signal, newInputCount) => {
-      if (!aiConfig.settings) return []
+      const model = selected.modelId ? aiConfig.get(selected.modelId) : undefined
+      if (!model) return []
       const bridge = createBridge(signal)
       const trajectory = new AgentTrajectory(store.trajectory, saved.ref, contextReferences(history))
       const userGroups = groups()
-      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => conversationConfig.toolEnabled(key, userGroups), aiConfig.settings.multimodal)
+      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, await mcpConfig.deepSeekSettings())
       try {
-        await generateReply(aiConfig.settings, history, signal, () => runtime.tools(signal), conversationConfig.prompt(received.kind, userGroups), trajectory, newInputCount)
+        await generateReply(model, history, signal, () => runtime.tools(signal), selected.prompt, trajectory, newInputCount)
         bridge.permission.check()
       } catch (error) {
         trajectory.failure(error, signal)
@@ -172,7 +177,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
   let receiveWebhook: ReturnType<typeof QQWebhook.receiver> | undefined
   let generation = 0
 
-  const savedAccount = botConfig.active?.account
+  const savedAccount = accountConfig.active?.account
   let latestAccount: ManagementStatus['account'] = savedAccount ? { id: savedAccount.id, username: savedAccount.username, avatar: imageUrl(savedAccount.avatar) ?? '', bot: savedAccount.bot } : null
   let accountError: string | undefined
   let checkedAt = ''
@@ -262,7 +267,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
       return json(response, 422, { error: message })
     }
     try {
-      await botConfig.save({ ...nextCredentials, account })
+      await accountConfig.save({ ...nextCredentials, account })
       useBot(nextCredentials, nextApi, account)
     } catch {
       return json(response, 500, { error: '无法将机器人信息保存到 config，请检查目录写入权限。' })
@@ -271,7 +276,7 @@ export function createBot({ botConfig, aiConfig, conversationConfig, groupAgent,
   }
 
   async function logout(response: ServerResponse) {
-    await botConfig.clear()
+    await accountConfig.clear()
     generation += 1
     groupAgent.reset()
     stopGateway?.()

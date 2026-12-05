@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import type { ConversationContact } from '../../../shared/ConversationContact.js'
+import { contactDisplayName, type ConversationContact } from '../../../shared/ConversationContact.js'
 import NavIcon from '../components/NavIcon.vue'
+import { errorText } from '../api/request.js'
+import { labelConversation } from '../api/settings.js'
 import ContactAvatar from '../components/groups/ContactAvatar.vue'
 import ChatMessage from '../components/history/ChatMessage.vue'
 import HistoryTrajectory from '../components/history/HistoryTrajectory.vue'
@@ -9,10 +11,27 @@ import { useConversationHistory } from '../composables/useConversationHistory.js
 import { useActiveTrajectory } from '../composables/useActiveTrajectory.js'
 
 const trajectory = ref(false)
+const editingContact = ref<ConversationContact>()
+const remarkValue = ref('')
+const remarkBusy = ref(false)
+const remarkError = ref('')
 const { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier } = useConversationHistory(trajectory)
 const { entries, error: trajectoryError } = useActiveTrajectory(selected, trajectory, log)
 let chatScroll: { kind: string; id: string; top?: number } | undefined
 const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+function startRemark(contact: ConversationContact) { editingContact.value = contact; remarkValue.value = contact.remark ?? ''; remarkError.value = '' }
+async function saveRemark() {
+  const contact = editingContact.value
+  if (!contact || remarkBusy.value) return
+  remarkBusy.value = true
+  try {
+    const result = await labelConversation(contact.kind, contact.id, remarkValue.value.trim())
+    const updated = result.contacts.find(item => item.kind === contact.kind && item.id === contact.id)
+    if (updated) { contact.name = updated.name; contact.remark = updated.remark }
+    editingContact.value = undefined
+  } catch (cause) { remarkError.value = errorText(cause) }
+  finally { remarkBusy.value = false }
+}
 function time(contact: ConversationContact) {
   const stamp = Date.parse(contact.timestamp ?? '')
   return Number.isFinite(stamp) ? date.format(stamp) : ''
@@ -45,7 +64,7 @@ async function switchView() {
           <button type="button" class="chat-contact" :aria-pressed="selected?.kind === contact.kind && selected.id === contact.id" @click="selected = contact">
             <ContactAvatar :contact="contact" />
             <span class="min-w-0">
-              <strong class="block truncate text-sm" :title="contact.name">{{ contact.name }}</strong>
+              <strong class="block truncate text-sm" :title="contactDisplayName(contact)">{{ contactDisplayName(contact) }}</strong>
               <span v-if="contact.fallbackName && contact.kind === 'group' && contact.lastSender && contact.lastSender !== '未提供昵称' && !/^[\da-f]{32,}$/i.test(contact.lastSender)" class="block truncate text-xs text-base-content/70">最近发言：{{ contact.lastSender }}</span>
               <span class="flex flex-wrap gap-x-2 text-xs text-base-content/65">
                 <span v-if="!contact.fallbackName">{{ contact.kind === 'group' ? '群聊' : '私聊' }}</span>
@@ -53,8 +72,17 @@ async function switchView() {
               </span>
             </span>
           </button>
+          <div class="mt-1 flex items-center justify-end gap-1 px-2">
+            <template v-if="editingContact?.kind === contact.kind && editingContact.id === contact.id">
+              <input v-model="remarkValue" class="input input-xs w-32" maxlength="100" placeholder="添加备注" @keyup.enter="saveRemark" />
+              <button type="button" class="btn btn-primary btn-xs" :disabled="remarkBusy" @click="saveRemark">保存</button>
+              <button type="button" class="btn btn-ghost btn-xs" :disabled="remarkBusy" @click="editingContact = undefined">取消</button>
+            </template>
+            <button v-else type="button" class="btn btn-ghost btn-xs" @click="startRemark(contact)">{{ contact.remark ? '编辑备注' : '添加备注' }}</button>
+          </div>
         </li>
       </ul>
+      <p v-if="remarkError" class="px-3 pb-2 text-xs text-error" role="alert">{{ remarkError }}</p>
     </aside>
     <div class="chat-main" :class="{ 'chat-main-trajectory': trajectory }">
       <template v-if="selected">

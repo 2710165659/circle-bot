@@ -13,6 +13,7 @@ import type { QQBridge } from './QQBridge.js'
 import { mcpToolKey } from './MCPConfig.js'
 import type { MCPEntry } from './MCPConfig.js'
 import { historyImageToolName } from './tools.js'
+import { callDeepSeek, deepSeekTools } from '../ds-api-mcp/tools.js'
 
 export async function connectRemote(entry: MCPEntry) {
   const client = new Client({ name: 'circle-bot', version: '1.0.0' })
@@ -46,15 +47,26 @@ export async function listTools(client: Client) {
 export class MCPRuntime {
   private readonly clients = new Map<string, { fingerprint: string; client: Client; server?: Server }>()
   error: string | null = null
-  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false) {}
+  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }) {}
 
   async tools(signal: AbortSignal): Promise<AgentTool[]> {
-    const entries = structuredClone(this.entries).filter(entry => entry.enabled && (entry.transport === 'builtin' || this.allowed(mcpToolKey(entry.id))))
+    const entries = structuredClone(this.entries).filter(entry => entry.transport === 'builtin'
+      ? ['qq', 'deepseek'].includes(entry.id)
+      : entry.enabled && (this.allowed(mcpToolKey(entry.id)) || entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))))
     const tools: AgentTool[] = []
     this.error = null
     for (const entry of entries) {
       signal.throwIfAborted()
-      if (entry.transport === 'builtin' && !this.bridge.definitions().some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))) continue
+      if (entry.transport === 'builtin' && entry.id === 'qq' && !this.bridge.definitions().some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))) continue
+      if (entry.id === 'deepseek') {
+        if (!this.deepSeekConfig?.apiKey) continue
+        for (const tool of deepSeekTools) {
+          if (entry.tools && !entry.tools.includes(tool.name)) continue
+          if (!this.allowed(mcpToolKey(entry.id, tool.name))) continue
+          tools.push({ name: tool.name, label: tool.name, description: tool.description, parameters: z.toJSONSchema(tool.schema), executionMode: 'sequential', execute: async (_id, args, signal) => ({ content: [{ type: 'text', text: JSON.stringify(await callDeepSeek(tool.name, args as Record<string, unknown>, this.deepSeekConfig!, signal ?? new AbortController().signal)) }], details: undefined }) })
+        }
+        continue
+      }
       const fingerprint = JSON.stringify([entry.transport, entry.url, entry.headers])
       let connected = this.clients.get(entry.id)
       if (connected && connected.fingerprint !== fingerprint) {
@@ -94,6 +106,7 @@ export class MCPRuntime {
         const client = connected.client
         for (const tool of await listTools(client)) {
           if (entry.tools && !entry.tools.includes(tool.name)) continue
+          if (entry.transport !== 'builtin' && !this.allowed(mcpToolKey(entry.id)) && !this.allowed(mcpToolKey(entry.id, tool.name))) continue
           if (entry.transport === 'builtin' && !this.allowed(mcpToolKey(entry.id, tool.name))) continue
           const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 8)
           const name = entry.transport === 'builtin' ? tool.name : `mcp_${hash(entry.id)}_${tool.name.replace(/[^\w-]/g, '_').slice(0, 32)}_${hash(tool.name)}`

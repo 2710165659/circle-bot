@@ -1,11 +1,10 @@
 import type { EventMode } from '../shared/ManagementStatus.js'
 import { AIConfig } from './custom-agent/AIConfig.js'
-import { ConversationConfig } from './custom-agent/ConversationConfig.js'
+import { BotConfig as BotRuntimeConfig } from './custom-agent/BotConfig.js'
 import { GroupAgent } from './custom-agent/GroupAgent.js'
-import { MessageStore } from './qqbot-mcp-bridge/MessageStore.js'
-import { ScheduledMessages } from './qqbot-mcp-bridge/ScheduledMessages.js'
-import { MCPConfig, mcpToolKey } from './qqbot-mcp-bridge/MCPConfig.js'
-import { qqTools } from './qqbot-mcp-bridge/tools.js'
+import { MessageStore } from './mcps/qqbot-mcp-bridge/MessageStore.js'
+import { ScheduledMessages } from './mcps/qqbot-mcp-bridge/ScheduledMessages.js'
+import { MCPConfig } from './mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { BotConfig } from './config/BotConfig.js'
 import { createManagementServer } from './http/management.js'
 import { loadWebAssets } from './http/WebAssets.js'
@@ -21,28 +20,23 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invali
 
 const assets = process.argv.includes('--dev') ? new Map() : await loadWebAssets()
 
-const conversationConfig = new ConversationConfig()
 const store = new MessageStore()
 const schedules = new ScheduledMessages(store)
 const mcpConfig = new MCPConfig()
-const migratedTools = await mcpConfig.load()
-const defaultTools = Object.fromEntries(qqTools.map(tool => [mcpToolKey('qq', tool.name), ['group', 'private']]))
-await conversationConfig.load(migratedTools ?? defaultTools)
-if (migratedTools) {
-  await conversationConfig.write()
-  await mcpConfig.write()
-}
+await mcpConfig.load()
 const skillLibrary = new SkillLibrary()
 
 const aiConfig = new AIConfig()
 await aiConfig.load()
+const botRuntimeConfig = new BotRuntimeConfig()
+await botRuntimeConfig.load(aiConfig, mcpConfig)
 const groupAgent = new GroupAgent()
 
 const botConfig = new BotConfig()
 await botConfig.load()
 const directory = new ConversationDirectory(store.db)
-const bot = createBot({ botConfig, aiConfig, conversationConfig, groupAgent, mcpConfig, schedules, store, mode: mode as EventMode })
-const server = createManagementServer({ assets, aiConfig, bot, botConfig, conversationConfig, directory, groupAgent, mcpConfig, skillLibrary, store })
+const bot = createBot({ accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, store, mode: mode as EventMode })
+const server = createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store })
 
 server.listen(port, '127.0.0.1', () => {
   bot.startEvents()

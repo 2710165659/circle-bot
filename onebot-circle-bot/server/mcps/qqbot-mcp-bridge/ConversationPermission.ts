@@ -1,4 +1,4 @@
-import type { QQApi } from '../qqbot-sdk/QQApi.js'
+import type { QQApi } from '../../qqbot-sdk/QQApi.js'
 import type { ConversationScope } from './MessageStore.js'
 
 export class ConversationPermission {

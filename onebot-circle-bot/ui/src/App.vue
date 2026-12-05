@@ -6,10 +6,7 @@ import ModelPage from './views/ModelPage.vue'
 import StatusPage from './views/StatusPage.vue'
 import MessagesPage from './views/MessagesPage.vue'
 import SkillsPage from './views/SkillsPage.vue'
-import UserGroupsPage from './views/UserGroupsPage.vue'
-import PromptsPage from './views/PromptsPage.vue'
-import CommandsPage from './views/CommandsPage.vue'
-import AvailableToolsPage from './views/AvailableToolsPage.vue'
+import BotConfigsPage from './views/BotConfigsPage.vue'
 import type { ManagementStatus } from '../../shared/ManagementStatus.js'
 import { cachedAvatar } from './utils/avatarCache.js'
 import { errorText, request } from './api/request.js'
@@ -72,10 +69,8 @@ onUnmounted(() => {
     <ModelPage v-else-if="page === 'ai'" @failure="showFailure" />
     <McpPage v-else-if="page === 'mcp'" />
     <SkillsPage v-else-if="page === 'skill'" />
-    <UserGroupsPage v-else-if="page === 'groups'" />
-    <PromptsPage v-else-if="page === 'prompts'" />
-    <CommandsPage v-else-if="page === 'commands'" />
-    <AvailableToolsPage v-else />
+    <BotConfigsPage v-else-if="page === 'bots'" />
+    <BotConfigsPage v-else />
   </ConsoleLayout>
   <div v-if="failure" class="toast toast-top toast-center z-30"><div class="alert alert-error" role="alert">{{ failure }}</div></div>
 </template>

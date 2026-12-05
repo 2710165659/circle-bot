@@ -6,12 +6,13 @@ import { generateReply } from '../custom-agent/GroupAgent.js'
 import type { GroupAgent } from '../custom-agent/GroupAgent.js'
 import { contextReferences, trajectoryContext } from '../custom-agent/trajectoryContext.js'
 import type { AIConfig } from '../custom-agent/AIConfig.js'
-import type { ConversationConfig } from '../custom-agent/ConversationConfig.js'
-import { qqTools } from '../qqbot-mcp-bridge/tools.js'
-import { connectRemote, listTools } from '../qqbot-mcp-bridge/MCPRuntime.js'
-import { mcpToolKey } from '../qqbot-mcp-bridge/MCPConfig.js'
-import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
-import type { MessageStore } from '../qqbot-mcp-bridge/MessageStore.js'
+import type { BotConfig as BotRuntimeConfig } from '../custom-agent/BotConfig.js'
+import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
+import { connectRemote, listTools } from '../mcps/qqbot-mcp-bridge/MCPRuntime.js'
+import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
+import type { MCPConfig } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
+import type { MessageStore } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
+import { deepSeekTools } from '../mcps/ds-api-mcp/tools.js'
 import type { BotConfig } from '../config/BotConfig.js'
 import type { ConversationDirectory } from '../storage/ConversationDirectory.js'
 import type { createBot } from '../services/bot.js'
@@ -23,9 +24,9 @@ import { header, json, rawBody } from './http.js'
 interface Dependencies {
   assets: Awaited<ReturnType<typeof loadWebAssets>>
   aiConfig: AIConfig
+  botRuntimeConfig: BotRuntimeConfig
   bot: ReturnType<typeof createBot>
   botConfig: BotConfig
-  conversationConfig: ConversationConfig
   directory: ConversationDirectory
   groupAgent: GroupAgent
   mcpConfig: MCPConfig
@@ -33,7 +34,7 @@ interface Dependencies {
   store: MessageStore
 }
 
-export function createManagementServer({ assets, aiConfig, bot, botConfig, conversationConfig, directory, groupAgent, mcpConfig, skillLibrary, store }: Dependencies) {
+export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store }: Dependencies) {
   let mutation: Promise<unknown> = Promise.resolve()
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -84,9 +85,18 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
         const appId = bot.appId()
         return json(response, 200, { contacts: appId ? directory.list(appId) : [] })
       }
-      if (url.pathname === '/api/conversations') return json(response, 200, conversationConfig.settings)
       if (url.pathname === '/api/mcp') return json(response, 200, mcpConfig.publicSettings())
-      if (url.pathname === '/api/ai') return json(response, 200, { entry: aiConfig.publicSettings(), error: groupAgent.error })
+      if (url.pathname === '/api/mcp/deepseek') return json(response, 200, await mcpConfig.publicDeepSeekSettings())
+      if (url.pathname === '/api/ai') return json(response, 200, { entries: aiConfig.publicSettings(), error: groupAgent.error })
+      if (url.pathname === '/api/bot-config') return json(response, 200, {
+        entries: botRuntimeConfig.entries, models: aiConfig.publicSettings(), error: groupAgent.error,
+        tools: [
+          ...qqTools.map(tool => ({ id: mcpToolKey('qq', tool.name), name: tool.name, description: tool.description })),
+          ...(await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools.map(tool => ({ id: mcpToolKey('deepseek', tool.name), name: tool.name, description: tool.description })) : [],
+          ...mcpConfig.entries.filter(entry => entry.transport !== 'builtin').flatMap(entry => (entry.catalog ?? []).map(tool => ({ id: mcpToolKey(entry.id, tool.name), name: tool.name, description: `${entry.name} · ${tool.description ?? tool.name}` }))),
+        ],
+        contacts: directory.list(bot.appId() ?? ''),
+      })
       if (url.pathname === '/api/trajectory' || url.pathname === '/api/trajectory/event') {
         const kind = url.searchParams.get('kind')
         const target = url.searchParams.get('target')
@@ -116,7 +126,7 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
     if (request.method === 'POST') {
       const origin = header(request, 'origin')
       if (origin && origin !== `http://${request.headers.host}`) return json(response, 403, { error: '请通过管理页操作。' })
-      if ((url.pathname.startsWith('/api/ai') || url.pathname.startsWith('/api/mcp') || url.pathname.startsWith('/api/skills')) && !header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交配置。' })
+      if ((url.pathname.startsWith('/api/ai') || url.pathname.startsWith('/api/mcp') || url.pathname.startsWith('/api/skills') || url.pathname.startsWith('/api/bot-config')) && !header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交配置。' })
       if (url.pathname === '/api/skills' || url.pathname === '/api/skills/delete') return serialize(async () => {
         try {
           const body = JSON.parse((await rawBody(request, Math.ceil(maxSkillBytes / 3) * 4 + 4096)).toString('utf8'))
@@ -132,30 +142,18 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
         if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交配置。' })
         const appId = bot.appId()
         try {
-          const { id, name } = JSON.parse((await rawBody(request)).toString('utf8'))
-          if (typeof id !== 'string' || typeof name !== 'string' || name.trim().length > 100) return json(response, 400, { error: '请填写有效的群聊名称。' })
-          if (!appId || !directory.renameGroup(appId, id, name.trim())) return json(response, 404, { error: '当前机器人找不到该群聊。' })
+          const { kind, id, remark } = JSON.parse((await rawBody(request)).toString('utf8'))
+          if ((kind !== 'group' && kind !== 'private') || typeof id !== 'string' || typeof remark !== 'string' || remark.trim().length > 100) return json(response, 400, { error: '请填写有效的会话备注。' })
+          if (!appId || !directory.setRemark(appId, kind, id, remark.trim())) return json(response, 404, { error: '当前机器人找不到该会话。' })
           return json(response, 200, { contacts: directory.list(appId) })
-        } catch { return json(response, 400, { error: '群聊名称保存失败。' }) }
+        } catch { return json(response, 400, { error: '会话备注保存失败。' }) }
       })
-      if (url.pathname === '/api/conversations/assignment') return serialize(async () => {
-        if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交配置。' })
+      if (url.pathname === '/api/mcp/deepseek') return serialize(async () => {
         try {
-          await conversationConfig.assign(JSON.parse((await rawBody(request)).toString('utf8')))
-          return json(response, 200, { saved: true })
-        } catch (error) { return json(response, 400, { error: error instanceof Error && error.constructor === Error ? error.message : '授权保存失败。' }) }
-      })
-      if (url.pathname === '/api/conversations') return serialize(async () => {
-        if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交配置。' })
-        try {
-          await conversationConfig.save(JSON.parse((await rawBody(request)).toString('utf8')), async () => [
-            ...mcpConfig.entries.flatMap(entry => entry.transport === 'builtin'
-              ? qqTools.map(tool => mcpToolKey(entry.id, tool.name))
-              : [mcpToolKey(entry.id)]),
-            ...(await skillLibrary.list()).map(skill => `skill:${skill.id}`),
-          ])
-          return json(response, 200, conversationConfig.settings)
-        } catch (error) { return json(response, 400, { error: error instanceof Error && error.constructor === Error ? error.message : '会话配置保存失败。' }) }
+          const body = JSON.parse((await rawBody(request)).toString('utf8'))
+          await mcpConfig.saveDeepSeek(body)
+          return json(response, 200, await mcpConfig.publicDeepSeekSettings())
+        } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'DeepSeek 设置保存失败。' }) }
       })
       if (url.pathname === '/api/mcp' || url.pathname === '/api/mcp/discover') return serialize(async () => {
         let body: unknown
@@ -179,37 +177,36 @@ export function createManagementServer({ assets, aiConfig, bot, botConfig, conve
         } catch { return json(response, 400, { error: 'MCP 配置或工具发现失败，请检查地址与认证信息。' }) }
       })
       if (url.pathname === '/api/bots') return serialize(() => bot.configure(request, response))
-      if (url.pathname === '/api/ai' || url.pathname === '/api/ai/edit') return serialize(async () => {
-        const editing = url.pathname === '/api/ai/edit'
-        if (editing && !aiConfig.settings) return json(response, 404, { error: '请先添加模型。' })
-        if (!editing && aiConfig.settings) return json(response, 409, { error: '仅允许一个 AI 接入，可编辑现有条目。' })
+      if (url.pathname === '/api/ai' || url.pathname === '/api/ai/edit' || url.pathname === '/api/ai/delete') return serialize(async () => {
+        const deleting = url.pathname === '/api/ai/delete'
         let body: unknown
         try { body = JSON.parse((await rawBody(request)).toString('utf8')) } catch { return json(response, 400, { error: 'AI 配置格式错误。' }) }
-        let settings
-        try { settings = aiConfig.parse(body) } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'AI 配置格式错误。' }) }
-        await aiConfig.save(settings)
-        if (!editing) groupAgent.reset()
-        return json(response, 200, { entry: aiConfig.publicSettings() })
-      })
-      if (url.pathname === '/api/ai/multimodal') return serialize(async () => {
-        if (!aiConfig.settings) return json(response, 404, { error: '请先添加模型。' })
-        let enabled: unknown
-        try { enabled = JSON.parse((await rawBody(request)).toString('utf8'))?.enabled }
-        catch { return json(response, 400, { error: '多模态配置无效。' }) }
-        if (typeof enabled !== 'boolean') return json(response, 400, { error: '多模态配置无效。' })
-        await aiConfig.save({ ...aiConfig.settings, multimodal: enabled })
-        return json(response, 200, { entry: aiConfig.publicSettings() })
-      })
-      if (url.pathname === '/api/ai/delete') return serialize(async () => {
-        await aiConfig.save(undefined)
+        if (deleting) {
+          const id = (body as { id?: unknown }).id
+          if (typeof id !== 'string' || !aiConfig.get(id)) return json(response, 404, { error: '模型不存在。' })
+          if (botRuntimeConfig.entries.some(entry => entry.modelId === id)) return json(response, 409, { error: '有 BOT 配置正在使用该模型。' })
+          await aiConfig.remove(id)
+        } else {
+          let saved
+          try { saved = await aiConfig.saveOne(body) } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'AI 配置格式错误。' }) }
+          groupAgent.reset()
+          return json(response, 200, { entry: aiConfig.publicSettings().find(entry => entry.id === saved.id), entries: aiConfig.publicSettings() })
+        }
         groupAgent.reset()
-        return json(response, 200, { deleted: true })
+        return json(response, 200, { entries: aiConfig.publicSettings() })
+      })
+      if (url.pathname === '/api/bot-config') return serialize(async () => {
+        try {
+          await botRuntimeConfig.save(JSON.parse((await rawBody(request)).toString('utf8')), aiConfig, mcpConfig, !!(await mcpConfig.deepSeekSettings())?.apiKey)
+          groupAgent.reset()
+          return json(response, 200, { entries: botRuntimeConfig.entries })
+        } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'BOT 配置保存失败。' }) }
       })
       if (url.pathname === '/api/ai/test' || url.pathname === '/api/ai/models') {
         let body: unknown
         try { body = JSON.parse((await rawBody(request)).toString('utf8')) } catch { return json(response, 400, { error: 'AI 配置格式错误。' }) }
         let settings
-        try { settings = aiConfig.parse(body, url.pathname !== '/api/ai/models') } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'AI 配置格式错误。' }) }
+        try { settings = aiConfig.parseInput(body, url.pathname !== '/api/ai/models') } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'AI 配置格式错误。' }) }
         try {
           if (url.pathname === '/api/ai/models') return json(response, 200, { models: await fetchModels(settings) })
           await generateReply(settings, [{ role: 'user', text: '请只回复：连接成功', timestamp: Date.now() }], new AbortController().signal)

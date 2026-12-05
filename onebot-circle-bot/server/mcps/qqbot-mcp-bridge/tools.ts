@@ -45,7 +45,7 @@ export type ScheduledContent = z.infer<typeof scheduleSchema>['message']
 export const scheduledToolNames = ['qq_schedule_send', 'qq_schedule_list', 'qq_schedule_cancel']
 
 export const qqTools = [
-  { name: 'qq_send', description: '向当前会话发送消息，可引用一条消息。群聊中可在 text 正文的任意位置插入 <qqbot-at-user id="群成员的 member_openid" /> 来 @ 该成员，可插入多个标签。使用输入消息或 qq_history 的 member_openid（发送者）或 mentions（被提及成员）中的实际值。', schema: sendSchema },
+  { name: 'qq_send', description: '向当前会话发送消息，可引用一条消息', schema: sendSchema },
   { name: 'qq_send_image', description: '向当前会话发送图片，可引用一条消息。', schema: attachmentSchema },
   { name: 'qq_send_file', description: '向当前会话发送文件，可引用一条消息。', schema: attachmentSchema },
   { name: 'qq_schedule_send', description: '为当前会话安排一条定时消息。', schema: scheduleSchema },

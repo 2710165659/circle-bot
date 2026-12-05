@@ -1,11 +1,3 @@
-export interface UserGroup { id: string; name: string; groups: string[]; people: string[] }
-export type Command = 'new' | 'compact'
-export interface ReplySettings {
-  groups: UserGroup[]
-  prompts: Record<string, string | null>
-  commands: Record<Command, string[]>
-  tools: Record<string, string[]>
-}
 export interface Tool { name: string; description?: string }
 export interface McpEntry {
   id: string

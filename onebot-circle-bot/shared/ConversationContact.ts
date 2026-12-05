@@ -6,8 +6,11 @@ export interface ConversationContact {
   id: string
   kind: ConversationKind
   name: string
+  remark?: string
   avatar?: string
   timestamp?: string
   lastSender?: string
   fallbackName?: boolean
 }
+
+export const contactDisplayName = (contact: ConversationContact) => contact.remark ? `${contact.name}（${contact.remark}）` : contact.name

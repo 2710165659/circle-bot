@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { TrajectoryDetail, TrajectoryEvent } from '../../shared/Trajectory.js'
 import { modelOutputSections } from '../../shared/trajectoryResponse.js'
-import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
+import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
 export class TrajectoryStore {
   constructor(private readonly db: DatabaseSync) {

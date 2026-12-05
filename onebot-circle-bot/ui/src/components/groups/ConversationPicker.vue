@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { ConversationContact, ConversationKind } from '../../../../shared/ConversationContact.js'
+import { contactDisplayName, type ConversationContact, type ConversationKind } from '../../../../shared/ConversationContact.js'
 import ContactAvatar from './ContactAvatar.vue'
 
 const props = defineProps<{
@@ -9,14 +9,14 @@ const props = defineProps<{
   selected: (contact: ConversationContact) => boolean
   groupName: (contact: ConversationContact) => string
 }>()
-const emit = defineEmits<{ toggle: [contact: ConversationContact]; rename: [contact: ConversationContact] }>()
+const emit = defineEmits<{ toggle: [contact: ConversationContact] }>()
 const kind = ref<ConversationKind>('group')
 const search = ref('')
 const onlySelected = ref(false)
 const visible = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   return props.contacts.filter(contact => contact.kind === kind.value && (!onlySelected.value || props.selected(contact)) &&
-    (!query || [contact.name, contact.lastSender, props.groupName(contact), contact.id].some(value => value?.toLocaleLowerCase().includes(query))))
+    (!query || [contactDisplayName(contact), contact.lastSender, props.groupName(contact), contact.id].some(value => value?.toLocaleLowerCase().includes(query))))
 })
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
 
@@ -39,15 +39,15 @@ function detail(contact: ConversationContact) {
     <ul v-if="visible.length" class="contact-list" aria-label="历史会话">
       <li v-for="contact in visible" :key="`${contact.kind}:${contact.id}`" class="contact-row">
         <label class="contact-choice">
-          <input :checked="selected(contact)" :disabled="busy" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :aria-label="`选择 ${contact.name}`" @change="emit('toggle', contact)">
+          <input :checked="selected(contact)" :disabled="busy" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :aria-label="`选择 ${contactDisplayName(contact)}`" @change="emit('toggle', contact)">
           <ContactAvatar :contact="contact" />
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-semibold" :title="contact.name">{{ contact.name }}</span>
+            <span class="block truncate text-sm font-semibold" :title="contactDisplayName(contact)">{{ contactDisplayName(contact) }}</span>
             <span v-if="detail(contact)" class="block truncate text-xs text-base-content/65">{{ detail(contact) }}</span>
             <span class="block truncate text-xs text-primary">{{ groupName(contact) }}</span>
           </span>
         </label>
-        <button v-if="contact.kind === 'group' && contact.timestamp" type="button" class="btn btn-ghost btn-xs" :disabled="busy" :aria-label="`编辑 ${contact.name} 的群聊名称`" @click="emit('rename', contact)">{{ contact.fallbackName ? '命名' : '改名' }}</button>
+
       </li>
     </ul>
     <p v-else class="contact-list px-4 py-5 text-sm text-base-content/70">{{ search || onlySelected ? '没有符合条件的会话。' : kind === 'group' ? '暂无群聊历史。' : '暂无私聊历史。' }}</p>

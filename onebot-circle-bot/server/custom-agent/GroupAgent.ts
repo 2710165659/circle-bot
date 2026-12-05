@@ -11,7 +11,7 @@ import { completionFetch } from './completionFetch.js'
 import { loadConversationImages } from './conversationImages.js'
 import type { ConversationImages } from './conversationImages.js'
 import type { AgentTrajectory } from './AgentTrajectory.js'
-import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
+import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
 export interface ChatEntry {
   role: 'user' | 'assistant'

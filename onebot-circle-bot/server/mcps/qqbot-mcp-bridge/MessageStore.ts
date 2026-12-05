@@ -2,9 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { HistoryMessage, LiveMessage } from '../../shared/LiveMessage.js'
-import { historyMessage, messageAttachments, messageReferences, modelGroupMentions, modelMentionText, modelQuote, quotePreview, quoteReference } from '../storage/historyMessage.js'
-import { TrajectoryStore } from '../storage/TrajectoryStore.js'
+import type { HistoryMessage, LiveMessage } from '../../../shared/LiveMessage.js'
+import { historyMessage, messageAttachments, messageReferences, modelGroupMentions, modelMentionText, modelQuote, quotePreview, quoteReference } from '../../storage/historyMessage.js'
+import { TrajectoryStore } from '../../storage/TrajectoryStore.js'
 
 export interface ConversationScope {
   appId: string

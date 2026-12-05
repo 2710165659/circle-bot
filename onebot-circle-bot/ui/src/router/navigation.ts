@@ -1,14 +1,12 @@
 export const labels = {
-  status: '状态', messages: '对话记录', ai: '模型', mcp: 'MCP', skill: 'Skill', groups: '用户组',
-  prompts: '提示词', commands: '全局指令', tools: '可用工具',
+  status: '状态', messages: '对话记录', ai: '模型', mcp: 'MCP', skill: 'Skill', bots: 'BOT 配置',
 }
 export type Page = keyof typeof labels
 export const navigation = [
   { page: 'status', icon: 'status' },
   { page: 'messages', icon: 'messages' },
   { title: 'AI 配置', icon: 'ai', pages: ['ai', 'mcp', 'skill'] },
-  { page: 'groups', icon: 'groups' },
-  { title: '个性化回复', icon: 'replies', pages: ['prompts', 'commands', 'tools'] },
+  { page: 'bots', icon: 'replies' },
 ] as const
 
 export function currentPage(): Page {

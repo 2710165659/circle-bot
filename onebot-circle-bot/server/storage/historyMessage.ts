@@ -1,6 +1,6 @@
 import { imageUrl } from '../../shared/imageUrl.js'
 import type { HistoryAttachment, HistoryMessage, HistoryQuote } from '../../shared/LiveMessage.js'
-import type { StoredMessage } from '../qqbot-mcp-bridge/MessageStore.js'
+import type { StoredMessage } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
 function object(value: unknown) {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {}
