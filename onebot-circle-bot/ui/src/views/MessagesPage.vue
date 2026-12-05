@@ -11,6 +11,7 @@ import { useConversationHistory } from '../composables/useConversationHistory.js
 import { useActiveTrajectory } from '../composables/useActiveTrajectory.js'
 
 const trajectory = ref(false)
+const contactKind = ref<'group' | 'private'>('group')
 const editingContact = ref<ConversationContact>()
 const remarkValue = ref('')
 const remarkBusy = ref(false)
@@ -27,10 +28,19 @@ async function saveRemark() {
   try {
     const result = await labelConversation(contact.kind, contact.id, remarkValue.value.trim())
     const updated = result.contacts.find(item => item.kind === contact.kind && item.id === contact.id)
-    if (updated) { contact.name = updated.name; contact.remark = updated.remark }
-    editingContact.value = undefined
+    if (updated) {
+      const index = contacts.value.findIndex(item => item.kind === contact.kind && item.id === contact.id)
+      if (index >= 0) contacts.value[index] = updated
+      if (selected.value?.kind === contact.kind && selected.value.id === contact.id) selected.value = updated
+    }
+    dialog.value?.close()
   } catch (cause) { remarkError.value = errorText(cause) }
   finally { remarkBusy.value = false }
+}
+const dialog = ref<HTMLDialogElement>()
+function openRemark(contact: ConversationContact) {
+  startRemark(contact)
+  dialog.value?.showModal()
 }
 function time(contact: ConversationContact) {
   const stamp = Date.parse(contact.timestamp ?? '')
@@ -59,9 +69,12 @@ async function switchView() {
     <aside class="chat-sidebar" aria-label="会话列表">
       <p v-if="contactsError" class="p-4 text-sm text-error" role="alert">{{ contactsError }}</p>
       <p v-else-if="!contacts.length" class="p-5 text-sm text-base-content/70">{{ loading ? '正在加载会话…' : '暂无会话记录' }}</p>
-      <ul v-else class="min-h-0 flex-1 overflow-y-auto p-2">
-        <li v-for="contact in contacts" :key="`${contact.kind}:${contact.id}`">
-          <button type="button" class="chat-contact" :aria-pressed="selected?.kind === contact.kind && selected.id === contact.id" @click="selected = contact">
+      <div v-if="contacts.length" class="flex gap-2 px-3 pt-3">
+        <button v-for="option in [{ kind: 'group', label: '群聊' }, { kind: 'private', label: '私聊' }] as const" :key="option.kind" type="button" class="btn btn-sm rounded-full" :class="contactKind === option.kind ? 'btn-primary' : 'btn-ghost'" :aria-pressed="contactKind === option.kind" @click="contactKind = option.kind">{{ option.label }}</button>
+      </div>
+      <ul v-if="contacts.length" class="min-h-0 flex-1 overflow-y-auto p-2">
+        <li v-for="contact in contacts.filter(item => item.kind === contactKind)" :key="`${contact.kind}:${contact.id}`">
+          <button type="button" class="chat-contact" :aria-pressed="selected?.kind === contact.kind && selected.id === contact.id" @click="selected = contact" @dblclick.stop="openRemark(contact)">
             <ContactAvatar :contact="contact" />
             <span class="min-w-0">
               <strong class="block truncate text-sm" :title="contactDisplayName(contact)">{{ contactDisplayName(contact) }}</strong>
@@ -72,17 +85,8 @@ async function switchView() {
               </span>
             </span>
           </button>
-          <div class="mt-1 flex items-center justify-end gap-1 px-2">
-            <template v-if="editingContact?.kind === contact.kind && editingContact.id === contact.id">
-              <input v-model="remarkValue" class="input input-xs w-32" maxlength="100" placeholder="添加备注" @keyup.enter="saveRemark" />
-              <button type="button" class="btn btn-primary btn-xs" :disabled="remarkBusy" @click="saveRemark">保存</button>
-              <button type="button" class="btn btn-ghost btn-xs" :disabled="remarkBusy" @click="editingContact = undefined">取消</button>
-            </template>
-            <button v-else type="button" class="btn btn-ghost btn-xs" @click="startRemark(contact)">{{ contact.remark ? '编辑备注' : '添加备注' }}</button>
-          </div>
         </li>
       </ul>
-      <p v-if="remarkError" class="px-3 pb-2 text-xs text-error" role="alert">{{ remarkError }}</p>
     </aside>
     <div class="chat-main" :class="{ 'chat-main-trajectory': trajectory }">
       <template v-if="selected">
@@ -108,6 +112,15 @@ async function switchView() {
       <p v-else class="m-auto p-5 text-sm text-base-content/70">选择一个会话查看记录</p>
     </div>
   </section>
+  <dialog ref="dialog" class="modal" @cancel="remarkBusy && $event.preventDefault()">
+    <form v-if="editingContact" class="modal-box max-w-md" @submit.prevent="saveRemark">
+      <h2 class="text-lg font-semibold">会话备注</h2>
+      <p class="mt-1 truncate text-sm text-base-content/65">{{ contactDisplayName({ ...editingContact, remark: undefined }) }}</p>
+      <label class="field-label mt-4">备注<input v-model.trim="remarkValue" class="input w-full" maxlength="100" placeholder="输入备注名称" autofocus></label>
+      <p v-if="remarkError" class="mt-2 text-sm text-error" role="alert">{{ remarkError }}</p>
+      <div class="modal-action"><button type="button" class="btn" :disabled="remarkBusy" @click="dialog?.close()">取消</button><button type="submit" class="btn btn-primary" :disabled="remarkBusy">保存</button></div>
+    </form>
+  </dialog>
 </template>
 
 <style scoped>

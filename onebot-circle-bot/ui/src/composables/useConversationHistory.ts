@@ -18,6 +18,7 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
   let timer: ReturnType<typeof setInterval>
   let generation = 0
   let refresh: Promise<void> | undefined
+  let refreshAgain = false
   let active = true
 
   async function list() {
@@ -59,11 +60,21 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
   }
 
   function poll() {
-    refresh ??= (async () => {
+    if (refresh) {
+      refreshAgain = true
+      return refresh
+    }
+    refresh = (async () => {
+      do {
+        refreshAgain = false
       await list()
       if (selected.value && !paging.value) await load(selected.value)
+      } while (active && refreshAgain)
     })().finally(() => { refresh = undefined })
+    return refresh
   }
+
+  function refreshVisible() { if (!document.hidden) void poll() }
 
   watch(() => selected.value && JSON.stringify([selected.value.kind, selected.value.id]), () => {
     generation++
@@ -82,7 +93,17 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
     finally { if (current === generation) paging.value = false }
   }
 
-  onMounted(() => { poll(); timer = setInterval(() => { if (!document.hidden) poll() }, 4000) })
-  onUnmounted(() => { active = false; clearInterval(timer) })
+  onMounted(() => {
+    poll()
+    timer = setInterval(refreshVisible, 4000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    window.addEventListener('focus', refreshVisible)
+  })
+  onUnmounted(() => {
+    active = false
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', refreshVisible)
+    window.removeEventListener('focus', refreshVisible)
+  })
   return { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier }
 }

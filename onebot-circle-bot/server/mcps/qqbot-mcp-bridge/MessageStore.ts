@@ -92,6 +92,20 @@ export class MessageStore {
     return !!this.db.prepare('SELECT 1 FROM messages WHERE app_id=? AND avatar=? LIMIT 1').get(appId, url)
   }
 
+  groupAttachment(scope: ConversationScope, url: string) {
+    if (scope.kind !== 'group') return
+    const urls = [url]
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol === 'https:') { parsed.protocol = 'http:'; urls.push(parsed.href) }
+      else if (parsed.protocol === 'http:') { parsed.protocol = 'https:'; urls.push(parsed.href) }
+    } catch {}
+    return this.db.prepare(`SELECT json_extract(a.value,'$.filename') AS filename, json_extract(a.value,'$.content_type') AS content_type
+      FROM messages m, json_each(m.raw,'$.attachments') a
+      WHERE m.app_id=? AND m.kind='group' AND m.target=?
+        AND json_extract(a.value,'$.url') IN (SELECT value FROM json_each(?)) LIMIT 1`).get(scope.appId, scope.target, JSON.stringify(urls)) as { filename?: string; content_type?: string } | undefined
+  }
+
   history(scope: ConversationScope, before?: string) {
     const args: (string | number)[] = [scope.appId, scope.kind, scope.target]
     const earlier = before ? 'AND row_id < COALESCE((SELECT row_id FROM messages WHERE app_id=? AND kind=? AND target=? AND platform_id=?), 0)' : ''

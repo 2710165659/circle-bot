@@ -15,27 +15,44 @@ export function useActiveTrajectory(selected: Ref<ConversationContact | undefine
     const query = new URLSearchParams({ kind, target })
     let active = true
     let loading = false
+    let refreshAgain = false
 
     async function load() {
-      if (loading || document.hidden) return
+      if (document.hidden) return
+      if (loading) {
+        refreshAgain = true
+        return
+      }
       loading = true
-      try {
-        const result = await request<{ entries: TrajectoryContextEntry[] }>(`/api/trajectory?${query}`)
-        if (!active) return
-        const element = log.value
-        const atBottom = !element || !entries.value?.length || element.scrollHeight - element.scrollTop - element.clientHeight < 48
-        entries.value = result.entries
-        error.value = ''
-        await nextTick()
-        if (active && atBottom && log.value) log.value.scrollTop = log.value.scrollHeight
-      } catch (cause) {
-        if (active) error.value = errorText(cause)
-      } finally { loading = false }
+      do {
+        refreshAgain = false
+        try {
+          const result = await request<{ entries: TrajectoryContextEntry[] }>(`/api/trajectory?${query}`)
+          if (!active) return
+          const element = log.value
+          const atBottom = !element || !entries.value?.length || element.scrollHeight - element.scrollTop - element.clientHeight < 48
+          entries.value = result.entries
+          error.value = ''
+          await nextTick()
+          if (active && atBottom && log.value) log.value.scrollTop = log.value.scrollHeight
+        } catch (cause) {
+          if (active) error.value = errorText(cause)
+        }
+      } while (active && refreshAgain)
+      loading = false
     }
 
     void load()
     const timer = setInterval(load, 4000)
-    onCleanup(() => { active = false; clearInterval(timer) })
+    const refreshVisible = () => { if (!document.hidden) void load() }
+    document.addEventListener('visibilitychange', refreshVisible)
+    window.addEventListener('focus', refreshVisible)
+    onCleanup(() => {
+      active = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+      window.removeEventListener('focus', refreshVisible)
+    })
   })
 
   return { entries, error }

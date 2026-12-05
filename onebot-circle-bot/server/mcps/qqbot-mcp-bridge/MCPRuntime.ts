@@ -63,7 +63,11 @@ export class MCPRuntime {
         for (const tool of deepSeekTools) {
           if (entry.tools && !entry.tools.includes(tool.name)) continue
           if (!this.allowed(mcpToolKey(entry.id, tool.name))) continue
-          tools.push({ name: tool.name, label: tool.name, description: tool.description, parameters: z.toJSONSchema(tool.schema), executionMode: 'sequential', execute: async (_id, args, signal) => ({ content: [{ type: 'text', text: JSON.stringify(await callDeepSeek(tool.name, args as Record<string, unknown>, this.deepSeekConfig!, signal ?? new AbortController().signal)) }], details: undefined }) })
+          tools.push({ name: tool.name, label: tool.name, description: tool.description, parameters: z.toJSONSchema(tool.schema), executionMode: 'sequential', execute: async (_id, args, signal) => {
+            const callSignal = signal ?? new AbortController().signal
+            const input = tool.name === 'deepseek_ocr' ? await this.bridge.prepareDeepSeekOcr(args as Record<string, unknown>, callSignal) : args as Record<string, unknown>
+            return { content: [{ type: 'text', text: JSON.stringify(await callDeepSeek(tool.name, input, this.deepSeekConfig!, callSignal)) }], details: undefined }
+          } })
         }
         continue
       }

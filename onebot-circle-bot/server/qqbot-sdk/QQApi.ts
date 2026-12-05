@@ -23,6 +23,69 @@ export class QQApi {
     return `QQBot ${await this.#refresh}`
   }
 
+  async downloadGroupFile(source: string, signal?: AbortSignal) {
+    const url = new URL(source)
+    const hosts = new Set(['api.bot.qq.com', 'api.sgroup.qq.com', 'multimedia.nt.qq.com.cn', 'multimedia.nt.qq.com'])
+    const qqFileHost = url.hostname === 'ftn.qq.com' || url.hostname.endsWith('.ftn.qq.com')
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || (!hosts.has(url.hostname) && !qqFileHost)) return
+    signal?.throwIfAborted()
+    let authorization = await this.authorization()
+    let response = await this.fetchFile(url, authorization, signal)
+    if (response.status === 401 && authorization === `QQBot ${this.#token?.value}`) {
+      await response.body?.cancel()
+      this.#token = undefined
+      authorization = await this.authorization()
+      response = await this.fetchFile(url, authorization, signal)
+    }
+    if (!response.ok || !response.body) {
+      await response.body?.cancel()
+      throw new QQApiError(response.status)
+    }
+    const maxBytes = 50 * 1024 * 1024
+    const declaredSize = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
+      await response.body.cancel()
+      throw new Error('QQ 文件超过 OCR 下载大小限制。')
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      signal?.throwIfAborted()
+      size += chunk.byteLength
+      if (size > maxBytes) {
+        await response.body.cancel()
+        throw new Error('QQ 文件超过 OCR 下载大小限制。')
+      }
+      chunks.push(Buffer.from(chunk))
+    }
+    return { data: Buffer.concat(chunks, size), contentType: response.headers.get('content-type') ?? '', disposition: response.headers.get('content-disposition') ?? '' }
+  }
+
+  private fetchFile(url: URL, authorization: string, signal?: AbortSignal) {
+    return this.followFileRedirects(url, authorization, signal)
+  }
+
+  private async followFileRedirects(initial: URL, authorization: string, signal?: AbortSignal) {
+    const hosts = new Set(['api.bot.qq.com', 'api.sgroup.qq.com', 'multimedia.nt.qq.com.cn', 'multimedia.nt.qq.com', 'ftn.qq.com'])
+    let url = initial
+    for (let attempt = 0; attempt <= 5; attempt++) {
+      const response = await this.fetchRequest(url, {
+        headers: { Authorization: authorization, Accept: '*/*' },
+        redirect: 'manual',
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+      })
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response
+      const location = response.headers.get('location')
+      await response.body?.cancel()
+      if (!location || attempt === 5) throw new Error('QQ 文件下载重定向失败。')
+      const next = new URL(location, url)
+      const qqFileHost = next.hostname === 'ftn.qq.com' || next.hostname.endsWith('.ftn.qq.com')
+      if (next.protocol !== 'https:' || next.port || next.username || next.password || (!hosts.has(next.hostname) && !qqFileHost)) throw new Error('QQ 文件下载重定向地址不受支持。')
+      url = next
+    }
+    throw new Error('QQ 文件下载重定向次数超限。')
+  }
+
   async request<T>(path: `/${string}`, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> {
     const authorization = await this.authorization()
     try {

@@ -50,6 +50,28 @@ export class QQBridge {
     return qqTools
   }
 
+  async prepareDeepSeekOcr(args: Record<string, unknown>, signal: AbortSignal) {
+    const source = args.file
+    const { scope, api } = this.permission
+    if (scope.kind !== 'group' || typeof source !== 'string') return args
+    const attachment = this.store.groupAttachment(scope, source)
+    if (!attachment) return args
+    const url = new URL(source)
+    const hosts = new Set(['multimedia.nt.qq.com.cn', 'multimedia.nt.qq.com', 'api.sgroup.qq.com', 'api.bot.qq.com'])
+    const qqFileHost = url.hostname === 'ftn.qq.com' || url.hostname.endsWith('.ftn.qq.com')
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || (!hosts.has(url.hostname) && !qqFileHost)) return args
+    const file = await api.downloadGroupFile(source, AbortSignal.any([signal, this.permission.signal]))
+    this.permission.check('group')
+    if (!file) throw new Error('QQ 群聊文件地址不受支持。')
+    const contentType = file.contentType.split(';', 1)[0].trim().toLowerCase()
+    const declaredType = attachment.content_type?.split(';', 1)[0].trim().toLowerCase()
+    const filename = attachment.filename ?? url.searchParams.get('name') ?? url.pathname
+    const mimeType = mimeFromName(filename) ?? mimeFromName(url.pathname)
+      ?? [contentType, declaredType].find(type => !!type && type !== 'application/octet-stream' && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(type))
+    if (!mimeType) throw new Error('无法识别 QQ 群聊文件类型。')
+    return { ...args, file: `data:${mimeType};name=${encodeURIComponent(filename.split(/[?#]/, 1)[0].split('/').pop() || 'attachment')};base64,${file.data.toString('base64')}` }
+  }
+
   private async viewHistoryImage({ ref, index = 1, quoted }: { ref: string; index?: number; quoted?: boolean }, signal: AbortSignal) {
     const { scope } = this.permission
     const message = this.store.find(scope, ref)
@@ -127,4 +149,15 @@ export class QQBridge {
     return { message_id: id }
   }
 
+}
+
+function mimeFromName(name: string) {
+  const extension = name.split(/[?#]/, 1)[0].split('.').pop()?.toLowerCase()
+  return ({
+    pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+    bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  } as Record<string, string>)[extension ?? '']
 }
