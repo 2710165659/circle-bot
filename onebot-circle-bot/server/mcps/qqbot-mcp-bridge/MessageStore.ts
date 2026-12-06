@@ -26,6 +26,9 @@ export interface HistoryQuery {
   direction?: 'received' | 'sent'
   limit?: number
   before?: string
+  after?: number
+  contextOnly?: boolean
+  excludeRef?: string
   attachments?: boolean
 }
 
@@ -58,6 +61,11 @@ export class MessageStore {
         app_id TEXT NOT NULL, message_id TEXT NOT NULL, sequence INTEGER NOT NULL,
         PRIMARY KEY(app_id,message_id)
       );
+      CREATE TABLE IF NOT EXISTS context_resets (
+        app_id TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, row_id INTEGER NOT NULL,
+        PRIMARY KEY(app_id,kind,target)
+      );
+      CREATE TABLE IF NOT EXISTS context_excluded_messages (ref TEXT PRIMARY KEY);
     `)
     this.trajectory = new TrajectoryStore(this.db)
   }
@@ -86,6 +94,33 @@ export class MessageStore {
       const { ref, direction, raw, recalled, ...message } = this.decode(row)
       return message
     })
+  }
+
+  scopes(appId: string): ConversationScope[] {
+    return this.db.prepare('SELECT DISTINCT app_id, kind, target FROM messages WHERE app_id=?').all(appId).map(row => ({ appId: String(row.app_id), kind: String(row.kind) as ConversationScope['kind'], target: String(row.target) }))
+  }
+
+  resetContext(scope: ConversationScope, commandRef: string) {
+    const command = this.db.prepare('SELECT row_id FROM messages WHERE ref=? AND app_id=? AND kind=? AND target=?').get(commandRef, scope.appId, scope.kind, scope.target) as { row_id: number } | undefined
+    if (!command) throw new Error('会话命令消息不存在。')
+    this.db.prepare(`INSERT INTO context_resets (app_id,kind,target,row_id) VALUES (?,?,?,?)
+      ON CONFLICT(app_id,kind,target) DO UPDATE SET row_id=excluded.row_id`).run(scope.appId, scope.kind, scope.target, command.row_id)
+    this.excludeFromContext(commandRef)
+  }
+
+  contextReset(scope: ConversationScope, botId?: string) {
+    const saved = this.db.prepare('SELECT row_id FROM context_resets WHERE app_id=? AND kind=? AND target=?').get(scope.appId, scope.kind, scope.target) as { row_id: number } | undefined
+    const latest = this.db.prepare(`SELECT m.row_id,m.ref FROM messages m WHERE m.app_id=? AND m.kind=? AND m.target=? AND m.direction='received' AND trim(m.text)='/new' AND m.row_id>?
+      AND EXISTS (SELECT 1 FROM messages sent WHERE sent.app_id=m.app_id AND sent.kind=m.kind AND sent.target=m.target AND sent.direction='sent'
+        AND sent.text='已开启新对话。' AND json_extract(sent.raw,'$.msg_id')=m.platform_id AND sent.row_id>m.row_id)
+      ORDER BY m.row_id DESC LIMIT 1`).get(scope.appId, scope.kind, scope.target, saved?.row_id ?? 0) as { row_id: number; ref: string } | undefined
+    if (!latest) return saved?.row_id
+    this.resetContext(scope, latest.ref)
+    return latest.row_id
+  }
+
+  excludeFromContext(ref: string) {
+    this.db.prepare('INSERT OR IGNORE INTO context_excluded_messages (ref) VALUES (?)').run(ref)
   }
 
   hasAvatar(appId: string, url: string) {
@@ -194,6 +229,15 @@ export class MessageStore {
       where.push('row_id<?')
       values.push(row.row_id)
     }
+    if (query.after !== undefined) {
+      where.push('row_id>?')
+      values.push(query.after)
+    }
+    if (query.contextOnly) {
+      where.push('ref NOT IN (SELECT ref FROM context_excluded_messages)')
+      where.push("NOT (direction='sent' AND text='已开启新对话。')")
+    }
+    if (query.excludeRef) { where.push('ref!=?'); values.push(query.excludeRef) }
     const limit = Math.max(1, Math.min(100, query.limit ?? 20))
     const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY row_id DESC LIMIT ?`).all(...values, limit + 1)
     const hasMore = rows.length > limit

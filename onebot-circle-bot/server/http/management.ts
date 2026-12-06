@@ -20,6 +20,7 @@ import { maxSkillBytes } from '../storage/SkillLibrary.js'
 import type { SkillLibrary } from '../storage/SkillLibrary.js'
 import type { loadWebAssets } from './WebAssets.js'
 import { header, json, rawBody } from './http.js'
+import type { LiveUpdates } from './LiveUpdates.js'
 
 interface Dependencies {
   assets: Awaited<ReturnType<typeof loadWebAssets>>
@@ -32,9 +33,10 @@ interface Dependencies {
   mcpConfig: MCPConfig
   skillLibrary: SkillLibrary
   store: MessageStore
+  updates: LiveUpdates
 }
 
-export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store }: Dependencies) {
+export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates }: Dependencies) {
   let mutation: Promise<unknown> = Promise.resolve()
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -223,7 +225,7 @@ export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot
     json(response, 404, { error: '页面不存在' })
   }
 
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store')
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https: blob:; frame-ancestors 'none'; base-uri 'none'")
@@ -232,4 +234,6 @@ export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot
       else response.end()
     })
   })
+  updates.attach(server)
+  return server
 }

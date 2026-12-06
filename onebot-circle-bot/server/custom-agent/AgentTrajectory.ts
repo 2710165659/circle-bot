@@ -44,11 +44,15 @@ export class AgentTrajectory {
   private readonly toolCalls = new Map<string, { id: number; started: number; sections: Section[] }>()
   private storageFailed = false
 
-  constructor(private readonly store: TrajectoryStore, private readonly ref: string, private readonly contextRefs: string[]) {}
+  constructor(private readonly store: TrajectoryStore, private readonly ref: string, private readonly contextRefs: string[], private readonly onChange: () => void = () => {}) {}
 
   private save<T>(write: () => T) {
     if (this.storageFailed) return
-    try { return write() }
+    try {
+      const result = write()
+      this.onChange()
+      return result
+    }
     catch {
       this.storageFailed = true
       console.error('无法写入模型执行轨迹。')

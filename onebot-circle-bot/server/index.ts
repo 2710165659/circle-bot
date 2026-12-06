@@ -7,6 +7,7 @@ import { ScheduledMessages } from './mcps/qqbot-mcp-bridge/ScheduledMessages.js'
 import { MCPConfig } from './mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { BotConfig } from './config/BotConfig.js'
 import { createManagementServer } from './http/management.js'
+import { LiveUpdates } from './http/LiveUpdates.js'
 import { loadWebAssets } from './http/WebAssets.js'
 import { createBot } from './services/bot.js'
 import { ConversationDirectory } from './storage/ConversationDirectory.js'
@@ -30,13 +31,14 @@ const aiConfig = new AIConfig()
 await aiConfig.load()
 const botRuntimeConfig = new BotRuntimeConfig()
 await botRuntimeConfig.load(aiConfig, mcpConfig)
-const groupAgent = new GroupAgent()
+const updates = new LiveUpdates()
+const groupAgent = new GroupAgent(scope => updates.publish(scope, 'trajectory'))
 
 const botConfig = new BotConfig()
 await botConfig.load()
 const directory = new ConversationDirectory(store.db)
-const bot = createBot({ accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, store, mode: mode as EventMode })
-const server = createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store })
+const bot = createBot({ accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, store, updates, mode: mode as EventMode })
+const server = createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
 
 server.listen(port, '127.0.0.1', () => {
   bot.startEvents()

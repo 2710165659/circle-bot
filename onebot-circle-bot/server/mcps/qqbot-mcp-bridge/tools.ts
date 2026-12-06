@@ -45,9 +45,9 @@ export type ScheduledContent = z.infer<typeof scheduleSchema>['message']
 export const scheduledToolNames = ['qq_schedule_send', 'qq_schedule_list', 'qq_schedule_cancel']
 
 export const qqTools = [
-  { name: 'qq_send', description: '向当前会话发送消息，可引用一条消息', schema: sendSchema },
-  { name: 'qq_send_image', description: '向当前会话发送图片，可引用一条消息。', schema: attachmentSchema },
-  { name: 'qq_send_file', description: '向当前会话发送文件，可引用一条消息。', schema: attachmentSchema },
+  { name: 'qq_send', description: '向当前会话发送消息，可引用一条消息；需要发送文字回复时必须调用此工具，不调用此工具用户不会看到你的回答内容', schema: sendSchema },
+  { name: 'qq_send_image', description: '向当前会话发送图片，可引用一条消息；需要发送图片回复时必须调用此工具，不调用此工具用户不会看到你的回答内容', schema: attachmentSchema },
+  { name: 'qq_send_file', description: '向当前会话发送文件，可引用一条消息；需要发送文件回复时必须调用此工具，不调用此工具用户不会看到你的回答内容', schema: attachmentSchema },
   { name: 'qq_schedule_send', description: '为当前会话安排一条定时消息。', schema: scheduleSchema },
   { name: 'qq_schedule_list', description: '查询当前会话待发送的定时消息。', schema: scheduleListSchema },
   { name: 'qq_schedule_cancel', description: '取消当前会话的一条待发送定时消息。', schema: scheduleCancelSchema },

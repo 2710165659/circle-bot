@@ -4,6 +4,7 @@ import { errorText, request } from '../api/request.js'
 import { conversationContacts } from '../api/settings.js'
 import type { ConversationContact } from '../../../shared/ConversationContact.js'
 import type { HistoryMessage } from '../../../shared/LiveMessage.js'
+import { useLiveUpdates } from './useLiveUpdates.js'
 
 export function useConversationHistory(showingTrajectory: Ref<boolean>) {
   const contacts = ref<ConversationContact[]>([])
@@ -15,9 +16,8 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
   const log = ref<HTMLElement>()
   const before = ref<string>()
   const paging = ref(false)
-  let timer: ReturnType<typeof setInterval>
   let generation = 0
-  let refresh: Promise<void> | undefined
+  let pendingRefresh: Promise<void> | undefined
   let refreshAgain = false
   let active = true
 
@@ -59,22 +59,23 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
     } catch (cause) { if (active && current === generation) messageError.value = errorText(cause) }
   }
 
-  function poll() {
-    if (refresh) {
+  function refresh(): Promise<void> {
+    if (pendingRefresh) {
       refreshAgain = true
-      return refresh
+      return pendingRefresh
     }
-    refresh = (async () => {
+    pendingRefresh = (async () => {
       do {
         refreshAgain = false
       await list()
       if (selected.value && !paging.value) await load(selected.value)
       } while (active && refreshAgain)
-    })().finally(() => { refresh = undefined })
-    return refresh
+    })().finally(() => {
+      pendingRefresh = undefined
+      if (refreshAgain && active) void refresh()
+    })
+    return pendingRefresh
   }
-
-  function refreshVisible() { if (!document.hidden) void poll() }
 
   watch(() => selected.value && JSON.stringify([selected.value.kind, selected.value.id]), () => {
     generation++
@@ -82,7 +83,7 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
     messageError.value = ''
     before.value = undefined
     paging.value = false
-    if (selected.value) void load(selected.value)
+    if (selected.value) void refresh()
   }, { flush: 'sync' })
 
   async function earlier() {
@@ -93,17 +94,10 @@ export function useConversationHistory(showingTrajectory: Ref<boolean>) {
     finally { if (current === generation) paging.value = false }
   }
 
-  onMounted(() => {
-    poll()
-    timer = setInterval(refreshVisible, 4000)
-    document.addEventListener('visibilitychange', refreshVisible)
-    window.addEventListener('focus', refreshVisible)
-  })
+  onMounted(() => { void list() })
+  useLiveUpdates(selected, 'messages', refresh)
   onUnmounted(() => {
     active = false
-    clearInterval(timer)
-    document.removeEventListener('visibilitychange', refreshVisible)
-    window.removeEventListener('focus', refreshVisible)
   })
   return { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier }
 }

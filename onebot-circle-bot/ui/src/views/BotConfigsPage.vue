@@ -8,6 +8,7 @@ import { conversationContacts } from '../api/settings.js'
 import ContactAvatar from '../components/groups/ContactAvatar.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import type { AIProtocol } from '../../../shared/AIProviders.js'
+import FloatingAdd from '../components/FloatingAdd.vue'
 
 interface ModelEntry { id: string; protocol: AIProtocol; model: string; hasApiKey: boolean }
 interface ToolEntry { id: string; name: string; description?: string }
@@ -117,8 +118,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
 
 <template>
   <SettingsPage :error="error" :loading="loading">
-    <div class="mb-4 flex justify-end"><button class="btn btn-primary" :disabled="loading || !models.length || !!pendingToggle" @click="open()">添加 BOT 配置</button></div>
-    <div v-if="entries.length" class="bot-grid">
+    <div class="pb-20"><div v-if="entries.length" class="bot-grid">
       <article v-for="entry in entries" :key="entry.id" class="bot-card">
         <header class="flex items-start justify-between gap-3 border-b border-base-300 p-4">
           <div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold">{{ entry.name }}</h2><span v-if="entry.builtin" class="badge badge-primary badge-sm">内置</span></div><p class="mt-1 text-xs text-base-content/65">{{ entry.kind === 'group' ? '兜底群聊' : entry.kind === 'private' ? '兜底私聊' : '自定义配置' }}</p></div>
@@ -133,7 +133,8 @@ function modelName(id: string | null) { const item = models.value.find(model => 
         </div>
         <footer class="flex justify-end gap-2 border-t border-base-300 p-3"><button class="btn btn-sm" :disabled="busy || !!pendingToggle" @click="open(entry)">编辑</button><button v-if="!entry.builtin" class="btn btn-ghost btn-sm text-error" :disabled="busy || !!pendingToggle" @click="askRemove(entry)">删除</button></footer>
       </article>
-    </div>
+    </div></div>
+    <FloatingAdd label="添加 BOT 配置" :disabled="loading || !models.length || !!pendingToggle" @click="open()" />
   </SettingsPage>
   <dialog ref="dialog" class="modal" @cancel="busy && $event.preventDefault()">
     <form v-if="draft" class="modal-box max-w-2xl" @submit.prevent="save">
@@ -146,7 +147,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
           <ul class="contact-list mt-3 max-h-48 overflow-auto"><li v-for="contact in visibleContacts" :key="`${contact.kind}:${contact.id}`" class="contact-row"><label class="contact-choice"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="isSelected(contact)" @change="toggleContact(contact)"><ContactAvatar :contact="contact"/><span class="truncate">{{ contactDisplayName(contact) }}</span></label></li></ul>
         </section>
         <section><h3 class="mb-2 font-semibold">可用工具</h3><div class="grid gap-2 sm:grid-cols-2"><label v-for="tool in tools" :key="tool.id" class="flex min-w-0 items-start gap-2 rounded-lg border border-base-300 p-2 text-sm"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :checked="draft.tools.includes(tool.id)" @change="toggleTool(tool.id)"><span class="min-w-0"><span class="block truncate font-medium">{{ tool.name }}</span><span v-if="tool.description" class="line-clamp-2 text-xs text-base-content/65">{{ tool.description }}</span></span></label></div></section>
-        <section><h3 class="mb-2 font-semibold">全局命令</h3><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('new')" @change="toggleCommand('new')">/new · 开启新对话</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('compact')" @change="toggleCommand('compact')">/compact · 压缩对话</label></div></section>
+        <section><h3 class="mb-2 font-semibold">全局命令（群聊仅@生效）</h3><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('new')" @change="toggleCommand('new')">/new · 开启新对话</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('compact')" @change="toggleCommand('compact')">/compact · 压缩对话</label></div></section>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
       <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn btn-primary" :disabled="busy || !!pendingToggle">保存</button></div>

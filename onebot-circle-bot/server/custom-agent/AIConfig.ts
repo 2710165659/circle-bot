@@ -11,13 +11,13 @@ export interface AISettings {
   model: string
   apiKey: string
   maxTokens: number
+  maxContext: number
   temperature?: number
   topP?: number
   reasoning: 'off' | 'low' | 'medium' | 'high'
   timeoutSeconds: number
   parameters: Record<string, unknown>
   multimodal?: boolean
-  completionMode?: 'stream' | 'complete' | 'replay'
 }
 
 export class AIConfig {
@@ -51,11 +51,11 @@ export class AIConfig {
     const temperature = input.temperature
     const topP = input.topP
     const reasoning = input.reasoning ?? 'off'
-    const completionMode = input.completionMode ?? 'stream'
     const multimodal = input.multimodal ?? false
     if (typeof multimodal !== 'boolean') throw new Error('多模态配置无效。')
-    if (!['stream', 'complete', 'replay'].includes(String(completionMode))) throw new Error('模型响应模式无效。')
     if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 1_000_000) throw new Error('最大输出 tokens 需要是 1 到 1000000 的整数。')
+    const maxContext = input.maxContext ?? (/gpt/i.test(model) ? 256_000 : 1_000_000)
+    if (typeof maxContext !== 'number' || !Number.isInteger(maxContext) || maxContext < 1 || maxContext > 1_000_000) throw new Error('最大上下文 tokens 需要是 1 到 1000000 的整数。')
     if (typeof timeoutSeconds !== 'number' || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600) throw new Error('超时需要是 1 到 600 秒的整数。')
     if (temperature !== undefined && (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2)) throw new Error('Temperature 需要在 0 到 2 之间。')
     if (topP !== undefined && (typeof topP !== 'number' || !Number.isFinite(topP) || topP < 0 || topP > 1)) throw new Error('Top P 需要在 0 到 1 之间。')
@@ -68,7 +68,7 @@ export class AIConfig {
     const saved = this.entries.find(entry => entry.id === id)
     const apiKey = input.apiKey.trim() || (saved?.protocol === provider.id && saved.baseUrl === baseUrl ? saved.apiKey : '')
     if (!apiKey) throw new Error('请填写 API Key。')
-    return { id, protocol: provider.id, baseUrl, model, apiKey, maxTokens, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>, completionMode: completionMode as AISettings['completionMode'], multimodal }
+    return { id, protocol: provider.id, baseUrl, model, apiKey, maxTokens, maxContext, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>, multimodal }
   }
 
   parseInput(value: unknown, requireModel = true) { return this.parse(value, requireModel) }

@@ -3,10 +3,12 @@ import type { Ref } from 'vue'
 import type { ConversationContact } from '../../../shared/ConversationContact.js'
 import type { TrajectoryContextEntry } from '../../../shared/Trajectory.js'
 import { errorText, request } from '../api/request.js'
+import { useLiveUpdates } from './useLiveUpdates.js'
 
 export function useActiveTrajectory(selected: Ref<ConversationContact | undefined>, enabled: Ref<boolean>, log: Ref<HTMLElement | undefined>) {
   const entries = ref<TrajectoryContextEntry[]>()
   const error = ref('')
+  let refreshCurrent: () => Promise<void> = async () => {}
 
   watch([enabled, () => selected.value?.kind, () => selected.value?.id], ([visible, kind, target], _, onCleanup) => {
     entries.value = undefined
@@ -14,46 +16,45 @@ export function useActiveTrajectory(selected: Ref<ConversationContact | undefine
     if (!visible || !kind || !target) return
     const query = new URLSearchParams({ kind, target })
     let active = true
-    let loading = false
-    let refreshAgain = false
-
+    let pendingLoad: Promise<void> | undefined
+    let reload = false
     async function load() {
-      if (document.hidden) return
-      if (loading) {
-        refreshAgain = true
-        return
+      if (pendingLoad) {
+        reload = true
+        return pendingLoad
       }
-      loading = true
-      do {
-        refreshAgain = false
-        try {
-          const result = await request<{ entries: TrajectoryContextEntry[] }>(`/api/trajectory?${query}`)
-          if (!active) return
-          const element = log.value
-          const atBottom = !element || !entries.value?.length || element.scrollHeight - element.scrollTop - element.clientHeight < 48
-          entries.value = result.entries
-          error.value = ''
-          await nextTick()
-          if (active && atBottom && log.value) log.value.scrollTop = log.value.scrollHeight
-        } catch (cause) {
-          if (active) error.value = errorText(cause)
+      pendingLoad = (async () => {
+      if (document.hidden || !active) return
+      try {
+        const result = await request<{ entries: TrajectoryContextEntry[] }>(`/api/trajectory?${query}`)
+        if (!active) return
+        const element = log.value
+        const atBottom = !element || !entries.value?.length || element.scrollHeight - element.scrollTop - element.clientHeight < 48
+        entries.value = result.entries
+        error.value = ''
+        await nextTick()
+        if (active && atBottom && log.value) log.value.scrollTop = log.value.scrollHeight
+      } catch (cause) {
+        if (active) error.value = errorText(cause)
+      }
+      })().finally(() => {
+        pendingLoad = undefined
+        if (reload && active) {
+          reload = false
+          void load()
         }
-      } while (active && refreshAgain)
-      loading = false
+      })
+      return pendingLoad
     }
+    refreshCurrent = load
 
     void load()
-    const timer = setInterval(load, 4000)
-    const refreshVisible = () => { if (!document.hidden) void load() }
-    document.addEventListener('visibilitychange', refreshVisible)
-    window.addEventListener('focus', refreshVisible)
     onCleanup(() => {
       active = false
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', refreshVisible)
-      window.removeEventListener('focus', refreshVisible)
     })
   })
+
+  useLiveUpdates(selected, 'trajectory', () => refreshCurrent())
 
   return { entries, error }
 }

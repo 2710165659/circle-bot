@@ -11,6 +11,7 @@ import type { BotConfig as AccountConfig } from '../config/BotConfig.js'
 import type { AIConfig } from '../custom-agent/AIConfig.js'
 import type { BotConfig } from '../custom-agent/BotConfig.js'
 import { generateReply } from '../custom-agent/GroupAgent.js'
+import type { ChatEntry } from '../custom-agent/GroupAgent.js'
 import type { GroupAgent } from '../custom-agent/GroupAgent.js'
 import { AgentTrajectory } from '../custom-agent/AgentTrajectory.js'
 import { contextReferences } from '../custom-agent/trajectoryContext.js'
@@ -20,6 +21,7 @@ import { QQBridge } from '../mcps/qqbot-mcp-bridge/QQBridge.js'
 import type { ScheduledMessages } from '../mcps/qqbot-mcp-bridge/ScheduledMessages.js'
 import type { MCPConfig } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { MCPRuntime } from '../mcps/qqbot-mcp-bridge/MCPRuntime.js'
+import type { LiveUpdates } from '../http/LiveUpdates.js'
 import { modelGroupMentions, modelMentionText } from '../storage/historyMessage.js'
 import { header, json, rawBody } from '../http/http.js'
 
@@ -31,10 +33,11 @@ interface Dependencies {
   mcpConfig: MCPConfig
   schedules: ScheduledMessages
   store: MessageStore
+  updates: LiveUpdates
   mode: EventMode
 }
 
-export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpConfig, schedules, store, mode }: Dependencies) {
+export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpConfig, schedules, store, updates, mode }: Dependencies) {
   const environmentAppId = process.env.CIRCLE_QQ_AppID?.trim()
   const environmentSecret = process.env.CIRCLE_QQ_AppSecret?.trim()
   let credentials: Credentials | undefined = accountConfig.active ?? (!accountConfig.hasConfiguration && environmentAppId && environmentSecret
@@ -81,35 +84,44 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
     if (index >= 0) entries[index] = message
     else entries.push(message)
     if (entries.length > 100) entries.shift()
+    if (credentials) updates.publish({ appId: credentials.appId, kind, target: message.conversation }, 'messages')
   }
 
   function handleMessage(received: ReceivedMessage) {
     const saved = recordMessage(received)
     if (!saved?.inserted || received.message.author.bot || received.senderOpenId === latestAccount?.id) return
-    const text = typeof received.message.content === 'string' ? received.message.content.trim() : ''
+    const originalText = typeof received.message.content === 'string' ? received.message.content.trim() : ''
+    const commandText = originalText.replace(/<@!?[\w-]+>|<qqbot-at-user\s+id="[\w-]+"\s*\/>|<qqbot-at-everyone\s*\/>|[\u200B-\u200D\uFEFF]/g, ' ').trim()
     const activeApi = api
     const activeGeneration = generation
     const botId = latestAccount?.id ?? accountConfig.active?.account.id
     const appId = credentials!.appId
     const scope = { appId, kind: received.kind, target: received.targetOpenId }
+    const mentionsBot = received.kind === 'group' && (received.message.mentions?.some(mention => mention.is_you === true)
+      || (!!botId && received.message.mentions?.some(mention => mention.member_openid === botId || mention.id === botId))
+      || (!!botId && new RegExp(`<@!?${botId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>|<qqbot-at-user\\s+id="${botId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*/>`).test(originalText)))
+    restoreContext(scope, botId, saved.ref)
     if (!activeApi) return
     const createBridge = (signal: AbortSignal) => {
       const permission = new ConversationPermission(scope, activeApi, received.message.id, saved.ref, received.senderOpenId, signal, () => activeGeneration === generation && activeApi === api)
       return new QQBridge(permission, store, { id: botId ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(received.kind, message), schedules)
     }
-    const matchedCommand = text.match(/^\/(new|compile|compact)$/)?.[1]
+    const matchedCommand = commandText.match(/^\/(new|compile|compact)$/)?.[1]
     const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as 'new' | 'compact' | undefined
     const selectedBot = () => botConfig.resolve(received.kind, received.targetOpenId)
     const groups = () => selectedBot() ? [selectedBot()!.id] : []
-    if (commandName && botConfig.commandEnabled(commandName, selectedBot())) {
+    if (commandName && (received.kind !== 'group' || mentionsBot) && botConfig.commandEnabled(commandName, selectedBot())) {
+      const clearsContext = commandName === 'new'
       void groupAgent.command(scope, async (history, signal) => {
         const bridge = createBridge(signal)
-        const trajectory = new AgentTrajectory(store.trajectory, saved.ref, [])
-        trajectory.command(text)
         if (commandName === 'new') {
+          store.resetContext(scope, saved.ref)
           await bridge.send({ text: '已开启新对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '新对话已开启，确认消息发送失败。' })
+          for (const sent of bridge.sent) store.excludeFromContext(sent.ref)
           return []
         }
+        const trajectory = new AgentTrajectory(store.trajectory, saved.ref, [], () => updates.publish(scope, 'trajectory'))
+        trajectory.command(originalText)
         const model = selectedBot()?.modelId ? aiConfig.get(selectedBot()!.modelId!) : undefined
         if (!history.length || !model) {
           await bridge.send({ text: history.length ? '请先配置模型。' : '当前没有需要压缩的对话。' })
@@ -129,7 +141,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
         }
         await bridge.send({ text: '已压缩当前对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '对话已压缩，确认消息发送失败。' })
         return [{ role: 'user', text: `此前对话摘要：\n${summary}`, timestamp: Date.now() }]
-      })
+      }, clearsContext)
       return
     }
     const selected = selectedBot()
@@ -137,7 +149,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
     if (!selected || !activeModel) return
     const current = store.find(scope, saved.ref)
     const quote = store.modelQuote(scope, current, botId)
-    const inputText = text || (received.message.attachments?.length ? '[附件消息]' : '')
+    const inputText = originalText || (received.message.attachments?.length ? '[附件消息]' : '')
     const modelText = modelMentionText(inputText, current, botId)
     if (!modelText && !quote) return
     const name = (received.kind === 'group' ? received.message.author.member_nickname : undefined) || received.message.author.username || '用户'
@@ -152,7 +164,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
       const model = selected.modelId ? aiConfig.get(selected.modelId) : undefined
       if (!model) return []
       const bridge = createBridge(signal)
-      const trajectory = new AgentTrajectory(store.trajectory, saved.ref, contextReferences(history))
+      const trajectory = new AgentTrajectory(store.trajectory, saved.ref, contextReferences(history), () => updates.publish(scope, 'trajectory'))
       const userGroups = groups()
       const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, await mcpConfig.deepSeekSettings())
       try {
@@ -170,6 +182,20 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
     })
   }
 
+  function restoreContext(scope: { appId: string; kind: 'group' | 'private'; target: string }, botId?: string, excludeRef?: string) {
+    const after = store.contextReset(scope, botId)
+    const items = store.query(scope, { limit: 100, after, contextOnly: true, excludeRef }, botId).messages
+    const history: ChatEntry[] = items.flatMap<ChatEntry>(item => item.direction === 'received'
+      ? [{ role: 'user' as const, text: JSON.stringify({ name: item.name, ref: item.ref, time: item.time, member_openid: item.member_openid, text: item.text, mentions: item.mentions, quote: item.quote }), timestamp: Date.parse(item.time) || Date.now(), ref: item.ref }]
+      : item.text ? [{ role: 'assistant' as const, text: item.text, timestamp: Date.parse(item.time) || Date.now(), ref: item.ref }] : [])
+    groupAgent.restore(scope, history)
+  }
+
+  function restoreStoredContexts(appId: string | undefined, botId?: string) {
+    if (!appId) return
+    for (const scope of store.scopes(appId)) restoreContext(scope, botId)
+  }
+
   let onEvent = QQEvents.receiver(handleMessage)
 
   let gateway: GatewayStatus = 'stopped'
@@ -182,6 +208,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
   let accountError: string | undefined
   let checkedAt = ''
   let refresh: Promise<void> | undefined
+  restoreStoredContexts(credentials?.appId, latestAccount?.id)
 
   async function getStatus(force: boolean): Promise<ManagementStatus> {
     const age = Date.now() - Date.parse(checkedAt)
@@ -224,6 +251,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
     messages.private.length = 0
     messages.group.push(...store.recent(nextCredentials.appId, 'group'))
     messages.private.push(...store.recent(nextCredentials.appId, 'private'))
+    restoreStoredContexts(nextCredentials.appId, account.id)
     const activeGeneration = generation
     onEvent = QQEvents.receiver(message => {
       if (generation === activeGeneration) handleMessage(message)

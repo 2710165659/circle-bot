@@ -7,7 +7,6 @@ import { streamSimple as streamClaude } from '@earendil-works/pi-ai/api/anthropi
 import { streamSimple as streamGemini } from '@earendil-works/pi-ai/api/google-generative-ai'
 import { aiProvider } from '../../shared/AIProviders.js'
 import type { AISettings } from './AIConfig.js'
-import { completionFetch } from './completionFetch.js'
 import { loadConversationImages } from './conversationImages.js'
 import type { ConversationImages } from './conversationImages.js'
 import type { AgentTrajectory } from './AgentTrajectory.js'
@@ -25,7 +24,7 @@ export async function generateReply(settings: AISettings, history: readonly Chat
   const provider = aiProvider(settings.protocol)
   const model: Model<typeof provider.api> = {
     id: settings.model, name: settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
-    reasoning: settings.reasoning !== 'off', input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: 128_000, maxTokens: settings.maxTokens,
+    reasoning: settings.reasoning !== 'off', input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: settings.maxContext, maxTokens: settings.maxTokens,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     headers: provider.id === 'xiaomi' && settings.apiKey ? { 'api-key': settings.apiKey } : undefined,
   }
@@ -42,7 +41,7 @@ export async function generateReply(settings: AISettings, history: readonly Chat
     if (provider.api === 'anthropic-messages') return streamClaude(selected as Model<'anthropic-messages'>, context, options)
     if (provider.api === 'google-generative-ai') return streamGemini(selected as Model<'google-generative-ai'>, context, options)
     if (provider.api === 'openai-responses') return streamResponses(selected as Model<'openai-responses'>, context, options)
-    return streamCompletions(selected as Model<'openai-completions'>, context, { ...options, fetch: completionFetch(settings.completionMode) })
+    return streamCompletions(selected as Model<'openai-completions'>, context, options)
   }
   const result = await runAgentLoop([], { messages }, {
     model, apiKey: settings.apiKey || 'unused', maxTokens: settings.maxTokens, maxRetries: 0, timeoutMs: settings.timeoutSeconds * 1000,
@@ -88,12 +87,14 @@ interface PendingMessage {
 
 interface PendingCommand {
   command: (history: ChatEntry[], signal: AbortSignal) => Promise<ChatEntry[]>
+  clearsContext?: boolean
 }
 
 interface GroupSession {
   history: ChatEntry[]
   pending: (PendingMessage | PendingCommand)[]
   running?: Promise<void>
+  pendingResets: number
 }
 
 function sessionKey({ appId, kind, target }: ConversationScope) {
@@ -105,6 +106,16 @@ export class GroupAgent {
   #controller = new AbortController()
   error: string | null = null
 
+  constructor(private readonly onChange: (scope: ConversationScope) => void = () => {}) {}
+
+  restore(scope: ConversationScope, history: readonly ChatEntry[]) {
+    const key = sessionKey(scope)
+    if (!this.#groups.has(key)) {
+      this.#groups.set(key, { history: [...history], pending: [], pendingResets: 0 })
+      this.onChange(scope)
+    }
+  }
+
   reset(clearHistory = true) {
     this.#controller.abort()
     this.#controller = new AbortController()
@@ -113,21 +124,36 @@ export class GroupAgent {
   }
 
   context(scope: ConversationScope): readonly ChatEntry[] {
-    return this.#groups.get(sessionKey(scope))?.history ?? []
+    const session = this.#groups.get(sessionKey(scope))
+    return session && session.pendingResets === 0 ? session.history : []
   }
 
   enqueue(scope: ConversationScope, entry: Omit<ChatEntry, 'role' | 'timestamp'>, run: PendingMessage['run']): Promise<void> {
-    return this.schedule(sessionKey(scope), { entry: { ...entry, role: 'user', timestamp: Date.now() }, run })
+    const pending = this.schedule(sessionKey(scope), { entry: { ...entry, role: 'user', timestamp: Date.now() }, run })
+    this.onChange(scope)
+    return pending
   }
 
-  command(scope: ConversationScope, command: PendingCommand['command']): Promise<void> {
-    return this.schedule(sessionKey(scope), { command })
+  command(scope: ConversationScope, command: PendingCommand['command'], clearsContext = false): Promise<void> {
+    const group = sessionKey(scope)
+    let session = this.#groups.get(group)
+    if (!session) {
+      session = { history: [], pending: [], pendingResets: 0 }
+      this.#groups.set(group, session)
+    }
+    if (clearsContext) {
+      session.pendingResets++
+      session.history = []
+    }
+    const pending = this.schedule(group, { command, clearsContext })
+    this.onChange(scope)
+    return pending
   }
 
   private schedule(group: string, work: PendingMessage | PendingCommand) {
     let session = this.#groups.get(group)
     if (!session) {
-      session = { history: [], pending: [] }
+      session = { history: [], pending: [], pendingResets: 0 }
       this.#groups.set(group, session)
     }
     session.pending.push(work)
@@ -144,22 +170,41 @@ export class GroupAgent {
           const first = session.pending[0]
           if ('command' in first) {
             session.pending.shift()
-            const updated = await first.command([...session.history], signal)
-            if (!signal.aborted) session.history = updated
+            try {
+              const updated = await first.command([...session.history], signal)
+              if (!signal.aborted) session.history = updated
+            } finally {
+              if (first.clearsContext) {
+                session.pendingResets = Math.max(0, session.pendingResets - 1)
+                if (!signal.aborted) session.history = []
+              }
+              this.onChangeFromSession(session)
+            }
             continue
           }
           const commandIndex = session.pending.findIndex(work => 'command' in work)
           const batch = session.pending.splice(0, commandIndex < 0 ? session.pending.length : commandIndex) as PendingMessage[]
           session.history.push(...batch.map(({ entry }) => entry))
+          this.onChangeFromSession(session)
           const sent = await batch.at(-1)!.run([...session.history], signal, batch.length)
           if (signal.aborted) return
           session.history.push(...sent.filter(({ text }) => !!text).map(message => ({ ...message, role: 'assistant' as const, timestamp: Date.now() })))
+          this.onChangeFromSession(session)
         } catch (error) {
           if (!signal.aborted) this.error = error instanceof Error ? error.message : 'AI 回复失败。'
         }
       }
     } finally {
       session.running = undefined
+    }
+  }
+
+  private onChangeFromSession(session: GroupSession) {
+    for (const [key, current] of this.#groups) {
+      if (current !== session) continue
+      const [appId, kind, target] = JSON.parse(key) as [string, ConversationScope['kind'], string]
+      this.onChange({ appId, kind, target })
+      return
     }
   }
 }

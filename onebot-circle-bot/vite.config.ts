@@ -17,6 +17,10 @@ export default defineConfig(({ mode }) => ({
         target: `http://127.0.0.1:${loadEnv(mode, projectRoot, 'CIRCLE_').CIRCLE_UI_PORT ?? 3000}`,
         changeOrigin: false,
       },
+      '/live': {
+        target: `ws://127.0.0.1:${loadEnv(mode, projectRoot, 'CIRCLE_').CIRCLE_UI_PORT ?? 3000}`,
+        ws: true,
+      },
     },
   },
   build: {
