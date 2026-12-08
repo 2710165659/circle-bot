@@ -24,6 +24,8 @@ import { MCPRuntime } from '../mcps/qqbot-mcp-bridge/MCPRuntime.js'
 import type { LiveUpdates } from '../http/LiveUpdates.js'
 import { modelGroupMentions, modelMentionText } from '../storage/historyMessage.js'
 import { header, json, rawBody } from '../http/http.js'
+import { matchesMessageTrigger } from '../../shared/MessageTrigger.js'
+import { messageMentionsBot } from './messageMention.js'
 
 interface Dependencies {
   accountConfig: AccountConfig
@@ -97,9 +99,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
     const botId = latestAccount?.id ?? accountConfig.active?.account.id
     const appId = credentials!.appId
     const scope = { appId, kind: received.kind, target: received.targetOpenId }
-    const mentionsBot = received.kind === 'group' && (received.message.mentions?.some(mention => mention.is_you === true)
-      || (!!botId && received.message.mentions?.some(mention => mention.member_openid === botId || mention.id === botId))
-      || (!!botId && new RegExp(`<@!?${botId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>|<qqbot-at-user\\s+id="${botId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*/>`).test(originalText)))
+    const mentionsBot = messageMentionsBot(received, botId)
     restoreContext(scope, botId, saved.ref)
     if (!activeApi) return
     const createBridge = (signal: AbortSignal) => {
@@ -145,6 +145,10 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
       return
     }
     const selected = selectedBot()
+    if (selected && !matchesMessageTrigger(selected.trigger, originalText, mentionsBot)) {
+      store.excludeFromContext(saved.ref)
+      return
+    }
     const activeModel = selected?.modelId ? aiConfig.get(selected.modelId) : undefined
     if (!selected || !activeModel) return
     const current = store.find(scope, saved.ref)

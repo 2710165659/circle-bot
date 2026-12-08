@@ -9,6 +9,16 @@ import type { MCPConfig } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { qqTools, historyImageToolName } from '../mcps/qqbot-mcp-bridge/tools.js'
 import { defaultPrompts } from '../../shared/defaultPrompts.js'
+import { defaultMessageTrigger, messageTriggerError } from '../../shared/MessageTrigger.js'
+
+const triggerSchema = z.object({
+  mode: z.enum(['all', 'mention', 'keyword', 'regex']),
+  keywords: z.string().max(4000),
+  pattern: z.string().max(4000),
+}).superRefine((trigger, context) => {
+  const message = messageTriggerError(trigger)
+  if (message) context.addIssue({ code: 'custom', message })
+})
 
 const id = z.string().regex(/^[\w-]{1,80}$/)
 const schema = z.object({
@@ -18,6 +28,7 @@ const schema = z.object({
     kind: z.enum(['group', 'private', 'custom']), groups: z.array(z.string()), people: z.array(z.string()),
     prompt: z.string().max(32000), modelId: id.nullable(), tools: z.array(z.string()),
     commands: z.array(z.enum(['new', 'compact'])),
+    trigger: triggerSchema.default(defaultMessageTrigger),
   })),
 })
 
@@ -47,11 +58,11 @@ export class BotConfig {
     const commandsFor = (id: string) => (['new', 'compact'] as const).filter(command => (legacy.commands?.[command] ?? ['group', 'private']).includes(id))
     const fallback = (kind: 'group' | 'private') => {
       const previous = groups.find(group => group.id === kind)
-      return { id: kind, name: kind === 'group' ? '兜底群聊' : '兜底私聊', enabled: true, builtin: true, kind, groups: [], people: [], prompt: promptFor(kind), modelId, tools: toolsFor(kind), commands: commandsFor(kind) }
+      return { id: kind, name: kind === 'group' ? '兜底群聊' : '兜底私聊', enabled: true, builtin: true, kind, groups: [], people: [], prompt: promptFor(kind), modelId, tools: toolsFor(kind), commands: commandsFor(kind), trigger: defaultMessageTrigger() }
     }
     this.entries = [fallback('group'), fallback('private'), ...groups.filter(group => group.id !== 'group' && group.id !== 'private').map(group => ({
       id: group.id, name: group.name, enabled: true, builtin: false, kind: 'custom' as const, groups: group.groups, people: group.people,
-      prompt: promptFor(group.id), modelId, tools: toolsFor(group.id), commands: commandsFor(group.id),
+      prompt: promptFor(group.id), modelId, tools: toolsFor(group.id), commands: commandsFor(group.id), trigger: defaultMessageTrigger(),
     }))]
     await this.save()
     if (groups.length) await rm(file, { force: true })

@@ -9,10 +9,12 @@ import ContactAvatar from '../components/groups/ContactAvatar.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import type { AIProtocol } from '../../../shared/AIProviders.js'
 import FloatingAdd from '../components/FloatingAdd.vue'
+import type { BotEntry } from '../../../server/custom-agent/BotConfig.js'
+import { defaultMessageTrigger, messageTriggerError, messageTriggerOptions } from '../../../shared/MessageTrigger.js'
+import MessageTriggerFields from '../components/bots/MessageTriggerFields.vue'
 
 interface ModelEntry { id: string; protocol: AIProtocol; model: string; hasApiKey: boolean }
 interface ToolEntry { id: string; name: string; description?: string }
-interface BotEntry { id: string; name: string; enabled: boolean; builtin: boolean; kind: 'group' | 'private' | 'custom'; groups: string[]; people: string[]; prompt: string; modelId: string | null; tools: string[]; commands: ('new' | 'compact')[] }
 const entries = ref<BotEntry[]>([])
 const models = ref<ModelEntry[]>([])
 const tools = ref<ToolEntry[]>([])
@@ -47,8 +49,8 @@ async function load() {
 onMounted(load)
 
 function open(entry?: BotEntry) {
-  draft.value = entry ? { ...entry, groups: [...entry.groups], people: [...entry.people], tools: [...entry.tools], commands: [...entry.commands] }
-    : { id: crypto.randomUUID(), name: '', enabled: true, builtin: false, kind: 'custom', groups: [], people: [], prompt: '', modelId: models.value[0]?.id ?? null, tools: tools.value.filter(tool => tool.id.startsWith('mcp:qq/')).map(tool => tool.id), commands: [] }
+  draft.value = entry ? { ...entry, trigger: { ...entry.trigger }, groups: [...entry.groups], people: [...entry.people], tools: [...entry.tools], commands: [...entry.commands] }
+    : { id: crypto.randomUUID(), name: '', enabled: true, builtin: false, kind: 'custom', groups: [], people: [], prompt: '', modelId: models.value[0]?.id ?? null, tools: tools.value.filter(tool => tool.id.startsWith('mcp:qq/')).map(tool => tool.id), commands: [], trigger: defaultMessageTrigger() }
   localError.value = ''; dialog.value?.showModal()
 }
 function isSelected(contact: ConversationContact) { return !!draft.value && (contact.kind === 'group' ? draft.value.groups : draft.value.people).includes(contact.id) }
@@ -82,6 +84,8 @@ function askRemove(entry: BotEntry) {
 }
 async function save() {
   if (!draft.value || busy.value || pendingToggle.value) return
+  localError.value = messageTriggerError(draft.value.trigger)
+  if (localError.value) return
   busy.value = true; localError.value = ''
   try {
     const existing = entries.value.some(entry => entry.id === draft.value!.id)
@@ -129,6 +133,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
           <p class="line-clamp-2"><span class="font-medium">工具</span> · {{ shortened(toolNames(entry), 4) }}</p>
           <p class="line-clamp-3 whitespace-pre-wrap text-base-content/75"><span class="font-medium text-base-content">提示词</span> · {{ entry.prompt || '未设置' }}</p>
           <p class="truncate"><span class="font-medium">模型</span> · {{ modelName(entry.modelId) }}</p>
+          <p><span class="font-medium">触发时机</span> · {{ messageTriggerOptions.find(option => option.value === entry.trigger.mode)?.label }}</p>
           <p><span class="font-medium">全局命令</span> · {{ entry.commands.length ? entry.commands.map(command => `/${command}`).join('、') : '未设置' }}</p>
         </div>
         <footer class="flex justify-end gap-2 border-t border-base-300 p-3"><button class="btn btn-sm" :disabled="busy || !!pendingToggle" @click="open(entry)">编辑</button><button v-if="!entry.builtin" class="btn btn-ghost btn-sm text-error" :disabled="busy || !!pendingToggle" @click="askRemove(entry)">删除</button></footer>
@@ -142,6 +147,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
       <fieldset class="mt-4 grid gap-4" :disabled="busy">
         <label v-if="!draft.builtin" class="field-label">配置名称<input v-model.trim="draft.name" class="input w-full" required maxlength="100"></label>
         <label class="field-label">回复模型<select v-model="draft.modelId" class="select w-full" required><option v-for="model in models" :key="model.id" :value="model.id">{{ model.protocol }} · {{ model.model }}</option></select></label>
+        <MessageTriggerFields v-model="draft.trigger" />
         <label class="field-label"><span class="flex items-center justify-between">提示词<button type="button" class="btn btn-ghost btn-xs" @click="restorePrompt">恢复默认</button></span><textarea v-model="draft.prompt" class="textarea w-full" rows="5" maxlength="32000"></textarea></label>
         <section v-if="!draft.builtin"><h3 class="mb-2 font-semibold">生效会话</h3><div class="flex flex-wrap gap-2"><button v-for="option in [{ id: 'group', name: '群聊' }, { id: 'private', name: '私聊' }]" :key="option.id" type="button" class="btn btn-sm rounded-full" :class="kindFilter === option.id ? 'btn-primary' : 'btn-ghost'" @click="kindFilter = option.id as 'group' | 'private'">{{ option.name }}</button><label class="ml-auto"><input v-model="search" class="input input-sm" placeholder="搜索会话"></label></div>
           <ul class="contact-list mt-3 max-h-48 overflow-auto"><li v-for="contact in visibleContacts" :key="`${contact.kind}:${contact.id}`" class="contact-row"><label class="contact-choice"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="isSelected(contact)" @change="toggleContact(contact)"><ContactAvatar :contact="contact"/><span class="truncate">{{ contactDisplayName(contact) }}</span></label></li></ul>
