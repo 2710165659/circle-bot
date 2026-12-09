@@ -74,7 +74,7 @@ export function createManagementServer({ assets, auth, aiConfig, botRuntimeConfi
       } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : '密码修改失败。' }) }
     }
     if (request.method === 'POST' && url.pathname === '/api/logout') {
-      if (session) auth.logout(session.key)
+      if (session) await auth.logout(session.key)
       return json(response, 200, { loggedOut: true })
     }
     if (!session) return json(response, 401, { error: '请先登录。' })

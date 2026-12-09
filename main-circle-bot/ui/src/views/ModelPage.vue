@@ -6,7 +6,7 @@ import { errorText, request } from '../api/request.js'
 import SettingsPage from '../components/SettingsPage.vue'
 import FloatingAdd from '../components/FloatingAdd.vue'
 
-interface Entry { id: string; protocol: AIProtocol; model: string; baseUrl: string; hasApiKey: boolean; maxTokens: number; maxContext: number; temperature?: number; topP?: number; timeoutSeconds: number; reasoning: string; parameters: Record<string, unknown>; multimodal?: boolean }
+interface Entry { id: string; protocol: AIProtocol; model: string; name: string; baseUrl: string; hasApiKey: boolean; maxTokens: number; maxContext: number; temperature?: number; topP?: number; timeoutSeconds: number; reasoning: string; parameters: Record<string, unknown>; multimodal?: boolean }
 const entries = ref<Entry[]>([])
 const loaded = ref(false)
 const busy = ref(false)
@@ -19,7 +19,7 @@ const models = ref<{ id: string; name: string }[]>([])
 const modelHint = ref('')
 const connected = ref(false)
 const confirmingDelete = ref(false)
-const form = reactive({ protocol: 'openai-completions' as AIProtocol, baseUrl: String(aiProviders[0].baseUrl), model: '', apiKey: '', maxTokens: 2048, maxContext: 1_000_000, temperature: '', topP: '', timeoutSeconds: 60, reasoning: 'off', parameters: '', multimodal: false })
+const form = reactive({ protocol: 'openai-completions' as AIProtocol, baseUrl: String(aiProviders[0].baseUrl), model: '', name: '', apiKey: '', maxTokens: 2048, maxContext: 1_000_000, temperature: '', topP: '', timeoutSeconds: 60, reasoning: 'off', parameters: '', multimodal: false })
 const editing = computed(() => !!editingId.value)
 
 async function load() {
@@ -30,7 +30,7 @@ onMounted(load)
 
 function open(current?: Entry) {
   editingId.value = current?.id ?? ''
-  Object.assign(form, { protocol: current?.protocol ?? 'openai-completions', baseUrl: current?.baseUrl ?? String(aiProviders[0].baseUrl), model: current?.model ?? '', apiKey: '', maxTokens: current?.maxTokens ?? 2048, maxContext: current?.maxContext ?? (/gpt/i.test(current?.model ?? '') ? 256_000 : 1_000_000), temperature: current?.temperature?.toString() ?? '', topP: current?.topP?.toString() ?? '', timeoutSeconds: current?.timeoutSeconds ?? 60, reasoning: current?.reasoning ?? 'off', parameters: current && Object.keys(current.parameters).length ? JSON.stringify(current.parameters, null, 2) : '', multimodal: current?.multimodal ?? false })
+  Object.assign(form, { protocol: current?.protocol ?? 'openai-completions', baseUrl: current?.baseUrl ?? String(aiProviders[0].baseUrl), model: current?.model ?? '', name: current?.name ?? '', apiKey: '', maxTokens: current?.maxTokens ?? 2048, maxContext: current?.maxContext ?? (/gpt/i.test(current?.model ?? '') ? 256_000 : 1_000_000), temperature: current?.temperature?.toString() ?? '', topP: current?.topP?.toString() ?? '', timeoutSeconds: current?.timeoutSeconds ?? 60, reasoning: current?.reasoning ?? 'off', parameters: current && Object.keys(current.parameters).length ? JSON.stringify(current.parameters, null, 2) : '', multimodal: current?.multimodal ?? false })
   models.value = []; formError.value = ''; modelHint.value = ''; connected.value = false
   confirmingDelete.value = false
   if (advanced.value) advanced.value.open = false
@@ -67,7 +67,7 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
       <article v-for="entry in entries" :key="entry.id" class="card border border-base-300 bg-base-100">
         <div class="card-body flex-row flex-wrap items-center gap-4 p-5">
           <img :src="`/assets/providers/${aiProvider(entry.protocol).icon}.png`" class="size-9 object-contain" alt="">
-          <div class="min-w-0 flex-1"><h2 class="font-semibold">{{ aiProvider(entry.protocol).name }}</h2><p>{{ entry.model }}</p><p class="truncate text-sm text-base-content/65" :title="entry.baseUrl">{{ entry.baseUrl }}</p></div>
+          <div class="min-w-0 flex-1"><h2 class="font-semibold">{{ entry.name || aiProvider(entry.protocol).name }}</h2><p>{{ entry.model }}</p><p class="truncate text-sm text-base-content/65" :title="entry.baseUrl">{{ entry.baseUrl }}</p></div>
           <div class="ml-auto flex shrink-0 gap-2"><button class="btn" :disabled="busy" @click="open(entry)">编辑</button><button class="btn btn-ghost text-error" :disabled="busy" @click="open(entry); confirmingDelete = true">删除</button></div>
         </div>
       </article>
@@ -77,12 +77,13 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
     <form class="modal-box max-w-xl" @submit.prevent="action('save')">
       <div class="flex items-center justify-between"><h2 id="ai-dialog-title" class="text-lg font-semibold">{{ editing ? '编辑模型' : '添加模型' }}</h2><button type="button" class="btn btn-ghost btn-sm btn-square" aria-label="关闭" :disabled="busy" @click="dialog?.close()">×</button></div>
       <fieldset class="fieldset mt-3 gap-2" :disabled="busy">
-        <span class="label">供应商 / API 协议</span>
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="供应商与 API 协议"><button v-for="item in aiProviders" :key="item.id" type="button" class="btn btn-sm h-auto min-h-9 justify-start whitespace-normal px-2 py-1 text-left text-xs" :class="form.protocol === item.id ? 'btn-primary btn-soft' : ''" @click="choose(item.id)"><img :src="`/assets/providers/${item.icon}.png`" class="size-4 object-contain" alt="">{{ item.name }}</button></div>
-        <label class="label">API 地址</label><input v-model.trim="form.baseUrl" type="url" class="input input-sm w-full" required>
-        <label class="label">API Key</label><input v-model="form.apiKey" type="password" class="input input-sm w-full" autocomplete="new-password" :placeholder="editing && entries.find(item => item.id === editingId)?.hasApiKey ? '留空保留已保存的密钥' : undefined">
+        <label class="label">名称</label><input v-model.trim="form.name" class="input input-sm w-full" maxlength="100" placeholder="AI 配置名称" required>
         <label class="label">模型</label><div class="flex gap-2"><input v-model.trim="form.model" class="input input-sm min-w-0 flex-1" list="ai-model-options" required><button type="button" class="btn btn-sm" @click="action('models')">抓取</button></div>
         <datalist id="ai-model-options"><option v-for="model in models" :key="model.id" :value="model.id" :label="model.name"></option></datalist><p v-if="modelHint" class="text-sm text-base-content/65">{{ modelHint }}</p>
+        <span class="label">供应商 / API 协议</span>
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="供应商与 API 协议"><label v-for="item in aiProviders" :key="item.id" class="btn btn-sm h-auto min-h-9 justify-start whitespace-normal px-2 py-1 text-left text-xs" :class="form.protocol === item.id ? 'btn-primary btn-soft' : ''"><input class="radio radio-xs" type="radio" name="ai-provider" :value="item.id" :checked="form.protocol === item.id" @change="choose(item.id)"><img :src="`/assets/providers/${item.icon}.png`" class="size-4 object-contain" alt="">{{ item.name }}</label></div>
+        <label class="label">API 地址</label><input v-model.trim="form.baseUrl" type="url" class="input input-sm w-full" required>
+        <label class="label">API Key</label><input v-model="form.apiKey" type="password" class="input input-sm w-full" autocomplete="new-password" :placeholder="editing && entries.find(item => item.id === editingId)?.hasApiKey ? '留空保留已保存的密钥' : undefined">
         <label class="flex items-center gap-2 py-2 text-sm"><input v-model="form.multimodal" type="checkbox" class="checkbox checkbox-primary checkbox-sm">多模态（读取图片）</label>
         <details ref="advanced" class="collapse collapse-arrow mt-2 border border-base-300"><summary class="collapse-title min-h-0 py-2 text-sm font-semibold">高级参数</summary><div class="collapse-content grid gap-2 sm:grid-cols-2"><label class="grid gap-1">最大输出 tokens<input v-model.number="form.maxTokens" class="input input-sm" type="number" min="1" required></label><label class="grid gap-1">最大上下文 tokens<input v-model.number="form.maxContext" class="input input-sm" type="number" min="1" max="1000000" required></label><label class="grid gap-1">Temperature<input v-model="form.temperature" class="input input-sm" type="number" min="0" max="2" step="any"></label><label class="grid gap-1">Top P<input v-model="form.topP" class="input input-sm" type="number" min="0" max="1" step="any"></label><label class="grid gap-1">思考强度<select v-model="form.reasoning" class="select select-sm"><option value="off">默认</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label class="grid gap-1">超时（秒）<input v-model.number="form.timeoutSeconds" class="input input-sm" type="number" min="1" max="600" required></label><label class="grid gap-1 sm:col-span-2">自定义参数（JSON）<textarea v-model="form.parameters" class="textarea w-full font-mono" rows="3"></textarea></label></div></details>
       </fieldset>

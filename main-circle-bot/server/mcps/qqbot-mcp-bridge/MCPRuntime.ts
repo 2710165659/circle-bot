@@ -44,6 +44,18 @@ export async function listTools(client: Client) {
   return tools
 }
 
+function addResultTime(text: string) {
+  const time = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace(' ', 'T') + '+08:00'
+  try {
+    const value: unknown = JSON.parse(text)
+    if (Array.isArray(value)) return JSON.stringify({ time, result: value })
+    if (value && typeof value === 'object') return JSON.stringify({ ...value, time })
+    return JSON.stringify({ time, result: value })
+  } catch {
+    return JSON.stringify({ time, result: text })
+  }
+}
+
 export class MCPRuntime {
   private readonly clients = new Map<string, { fingerprint: string; client: Client; server?: Server }>()
   error: string | null = null
@@ -66,7 +78,7 @@ export class MCPRuntime {
           tools.push({ name: tool.name, label: tool.name, description: tool.description, parameters: z.toJSONSchema(tool.schema), executionMode: 'sequential', execute: async (_id, args, signal) => {
             const callSignal = signal ?? new AbortController().signal
             const input = tool.name === 'deepseek_ocr' ? await this.bridge.prepareDeepSeekOcr(args as Record<string, unknown>, callSignal) : args as Record<string, unknown>
-            return { content: [{ type: 'text', text: JSON.stringify(await callDeepSeek(tool.name, input, this.deepSeekConfig!, callSignal)) }], details: undefined }
+            return { content: [{ type: 'text', text: addResultTime(JSON.stringify(await callDeepSeek(tool.name, input, this.deepSeekConfig!, callSignal))) }], details: undefined }
           } })
         }
         continue
@@ -93,8 +105,8 @@ export class MCPRuntime {
                 if (!this.allowed(mcpToolKey(entry.id, name))) throw new Error('当前会话未启用此工具。')
                 if (name === historyImageToolName && !this.multimodal) throw new Error('查看图片需要启用模型的多模态。')
                 const result = await this.bridge.call(name, args ?? {}, callSignal)
-                if ('type' in result && result.type === 'image') return { content: [result] }
-                return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+                if ('type' in result && result.type === 'image') return { content: [{ type: 'text', text: addResultTime('{}') }, result] }
+                return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }] }
               } catch (error) {
                 return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '操作失败。' }] }
               }
@@ -122,10 +134,11 @@ export class MCPRuntime {
               const result = await client.callTool({ name: tool.name, arguments: args as Record<string, unknown> }, undefined, { signal: callSignal ?? signal, timeout: 120_000 })
               const content: (TextContent | ImageContent)[] = []
               for (const block of Array.isArray(result.content) ? result.content : []) {
-                if (block.type === 'text') content.push({ type: 'text', text: block.text })
+                if (block.type === 'text') content.push({ type: 'text', text: addResultTime(block.text) })
                 if (block.type === 'image' && this.multimodal) content.push({ type: 'image', data: block.data, mimeType: block.mimeType })
               }
               if (result.isError) throw new Error(content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') || 'MCP 操作失败。')
+              if (!content.some(block => block.type === 'text')) content.push({ type: 'text', text: addResultTime('{}') })
               return { content, details: undefined }
             },
           })

@@ -161,6 +161,7 @@ export function createBot({ accountConfig, aiConfig, botConfig, groupAgent, mcpC
       name, ref: saved.ref, time: current.timestamp,
       member_openid: received.kind === 'group' ? received.senderOpenId : undefined,
       text: modelText,
+      hint: '使用qq相关工具按需回复',
       mentions: received.kind === 'group' ? modelGroupMentions(current, botId) : undefined,
       quote,
     })

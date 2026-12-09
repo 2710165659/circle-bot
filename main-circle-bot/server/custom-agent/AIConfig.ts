@@ -9,6 +9,7 @@ export interface AISettings {
   protocol: AIProtocol
   baseUrl: string
   model: string
+  name: string
   apiKey: string
   maxTokens: number
   maxContext: number
@@ -45,6 +46,8 @@ export class AIConfig {
     try { url = new URL(input.baseUrl) } catch { throw new Error('请填写有效的 API 地址。') }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('API 地址需要使用 HTTP 或 HTTPS，且不包含认证信息、查询参数。')
     const model = input.model.trim()
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    if (name.length > 100) throw new Error('名称不能超过 100 个字符。')
     if (model.length > 256 || (requireModel && !model) || input.apiKey.length > 8192) throw new Error('请填写有效的模型。')
     const maxTokens = input.maxTokens ?? 2048
     const timeoutSeconds = input.timeoutSeconds ?? 60
@@ -68,7 +71,7 @@ export class AIConfig {
     const saved = this.entries.find(entry => entry.id === id)
     const apiKey = input.apiKey.trim() || (saved?.protocol === provider.id && saved.baseUrl === baseUrl ? saved.apiKey : '')
     if (!apiKey) throw new Error('请填写 API Key。')
-    return { id, protocol: provider.id, baseUrl, model, apiKey, maxTokens, maxContext, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>, multimodal }
+    return { id, protocol: provider.id, baseUrl, model, name, apiKey, maxTokens, maxContext, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>, multimodal }
   }
 
   parseInput(value: unknown, requireModel = true) { return this.parse(value, requireModel) }

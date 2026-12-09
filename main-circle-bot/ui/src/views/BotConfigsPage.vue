@@ -30,6 +30,7 @@ const draft = ref<BotEntry>()
 const deleteTarget = ref<BotEntry>()
 const search = ref('')
 const kindFilter = ref<'group' | 'private'>('group')
+const allToolsSelected = computed(() => tools.value.length > 0 && tools.value.every(tool => draft.value?.tools.includes(tool.id)))
 const visibleContacts = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   return contacts.value.filter(contact => contact.kind === kindFilter.value && (!query || `${contactDisplayName(contact)} ${contact.id}`.toLocaleLowerCase().includes(query)))
@@ -66,6 +67,10 @@ function toggleTool(id: string) {
   const index = draft.value.tools.indexOf(id)
   if (index >= 0) draft.value.tools.splice(index, 1)
   else draft.value.tools.push(id)
+}
+function toggleAllTools() {
+  if (!draft.value) return
+  draft.value.tools = allToolsSelected.value ? [] : tools.value.map(tool => tool.id)
 }
 function toggleCommand(command: 'new' | 'compact') {
   if (!draft.value) return
@@ -152,7 +157,15 @@ function modelName(id: string | null) { const item = models.value.find(model => 
         <section v-if="!draft.builtin"><h3 class="mb-2 font-semibold">生效会话</h3><div class="flex flex-wrap gap-2"><button v-for="option in [{ id: 'group', name: '群聊' }, { id: 'private', name: '私聊' }]" :key="option.id" type="button" class="btn btn-sm rounded-full" :class="kindFilter === option.id ? 'btn-primary' : 'btn-ghost'" @click="kindFilter = option.id as 'group' | 'private'">{{ option.name }}</button><label class="ml-auto"><input v-model="search" class="input input-sm" placeholder="搜索会话"></label></div>
           <ul class="contact-list mt-3 max-h-48 overflow-auto"><li v-for="contact in visibleContacts" :key="`${contact.kind}:${contact.id}`" class="contact-row"><label class="contact-choice"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="isSelected(contact)" @change="toggleContact(contact)"><ContactAvatar :contact="contact"/><span class="truncate">{{ contactDisplayName(contact) }}</span></label></li></ul>
         </section>
-        <section><h3 class="mb-2 font-semibold">可用工具</h3><div class="grid gap-2 sm:grid-cols-2"><label v-for="tool in tools" :key="tool.id" class="flex min-w-0 items-start gap-2 rounded-lg border border-base-300 p-2 text-sm"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :checked="draft.tools.includes(tool.id)" @change="toggleTool(tool.id)"><span class="min-w-0"><span class="block truncate font-medium">{{ tool.name }}</span><span v-if="tool.description" class="line-clamp-2 text-xs text-base-content/65">{{ tool.description }}</span></span></label></div></section>
+        <details class="rounded-lg border border-base-300">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 font-semibold"><span>可用工具 <span class="font-normal text-base-content/60">{{ draft.tools.length }} / {{ tools.length }}</span></span><span class="text-xs font-normal text-base-content/60">展开</span></summary>
+          <div class="border-t border-base-300 p-3">
+            <div class="mb-3 flex justify-end"><button type="button" class="btn btn-ghost btn-xs" :disabled="!tools.length" @click="toggleAllTools">{{ allToolsSelected ? '取消全选' : '全选' }}</button></div>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <label v-for="tool in tools" :key="tool.id" class="flex min-w-0 items-start gap-2 rounded-md bg-base-200/60 p-2.5 text-sm hover:bg-base-200"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :checked="draft.tools.includes(tool.id)" @change="toggleTool(tool.id)"><span class="min-w-0"><span class="block truncate font-medium">{{ tool.name }}</span><span v-if="tool.description" class="mt-0.5 block line-clamp-2 text-xs leading-5 text-base-content/65">{{ tool.description }}</span></span></label>
+            </div>
+          </div>
+        </details>
         <section><h3 class="mb-2 font-semibold">全局命令（群聊仅@生效）</h3><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('new')" @change="toggleCommand('new')">/new · 开启新对话</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('compact')" @change="toggleCommand('compact')">/compact · 压缩对话</label></div></section>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>

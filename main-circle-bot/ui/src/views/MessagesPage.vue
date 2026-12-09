@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { contactDisplayName, type ConversationContact } from '../../../shared/ConversationContact.js'
+import type { ConversationContact } from '../../../shared/ConversationContact.js'
 import NavIcon from '../components/NavIcon.vue'
 import { errorText } from '../api/request.js'
 import { labelConversation } from '../api/settings.js'
@@ -46,6 +46,7 @@ function time(contact: ConversationContact) {
   const stamp = Date.parse(contact.timestamp ?? '')
   return Number.isFinite(stamp) ? date.format(stamp) : ''
 }
+function displayName(contact: ConversationContact) { return contact.remark || contact.name }
 
 async function switchView() {
   const element = log.value
@@ -75,9 +76,9 @@ async function switchView() {
       <ul v-if="contacts.length" class="min-h-0 flex-1 overflow-y-auto p-2">
         <li v-for="contact in contacts.filter(item => item.kind === contactKind)" :key="`${contact.kind}:${contact.id}`">
           <button type="button" class="chat-contact" :aria-pressed="selected?.kind === contact.kind && selected.id === contact.id" @click="selected = contact" @dblclick.stop="openRemark(contact)">
-            <ContactAvatar :contact="contact" />
+            <ContactAvatar :contact="{ ...contact, name: displayName(contact) }" />
             <span class="min-w-0">
-              <strong class="block truncate text-sm" :title="contactDisplayName(contact)">{{ contactDisplayName(contact) }}</strong>
+              <strong class="block truncate text-sm" :title="displayName(contact)">{{ displayName(contact) }}</strong>
               <span v-if="contact.fallbackName && contact.kind === 'group' && contact.lastSender && contact.lastSender !== '未提供昵称' && !/^[\da-f]{32,}$/i.test(contact.lastSender)" class="block truncate text-xs text-base-content/70">最近发言：{{ contact.lastSender }}</span>
               <span class="flex flex-wrap gap-x-2 text-xs text-base-content/65">
                 <span v-if="!contact.fallbackName">{{ contact.kind === 'group' ? '群聊' : '私聊' }}</span>
@@ -115,7 +116,7 @@ async function switchView() {
   <dialog ref="dialog" class="modal" @cancel="remarkBusy && $event.preventDefault()">
     <form v-if="editingContact" class="modal-box max-w-md" @submit.prevent="saveRemark">
       <h2 class="text-lg font-semibold">会话备注</h2>
-      <p class="mt-1 truncate text-sm text-base-content/65">{{ contactDisplayName({ ...editingContact, remark: undefined }) }}</p>
+      <p class="mt-1 truncate text-sm text-base-content/65">{{ editingContact.name }}</p>
       <label class="field-label mt-4">备注<input v-model.trim="remarkValue" class="input w-full" maxlength="100" placeholder="输入备注名称" autofocus></label>
       <p v-if="remarkError" class="mt-2 text-sm text-error" role="alert">{{ remarkError }}</p>
       <div class="modal-action"><button type="button" class="btn" :disabled="remarkBusy" @click="dialog?.close()">取消</button><button type="submit" class="btn btn-primary" :disabled="remarkBusy">保存</button></div>

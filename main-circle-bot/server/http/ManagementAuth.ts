@@ -14,10 +14,15 @@ export class ManagementAuth {
 
   async load() {
     try {
-      const saved = JSON.parse(await readFile(this.file, 'utf8')) as { passwordHash?: unknown; mustChange?: unknown }
+      const saved = JSON.parse(await readFile(this.file, 'utf8')) as { passwordHash?: unknown; mustChange?: unknown; sessions?: unknown }
       if (typeof saved.passwordHash === 'string' && /^[a-f0-9]{128}$/.test(saved.passwordHash)) {
         this.passwordHash = saved.passwordHash
         this.mustChange = saved.mustChange !== false
+        if (saved.sessions && typeof saved.sessions === 'object' && !Array.isArray(saved.sessions)) {
+          for (const [key, expiresAt] of Object.entries(saved.sessions)) {
+            if (/^[a-f0-9]{64}$/.test(key) && typeof expiresAt === 'number' && expiresAt > Date.now()) this.sessions.set(key, expiresAt)
+          }
+        }
         return
       }
     } catch {}
@@ -34,7 +39,7 @@ export class ManagementAuth {
     await mkdir(resolve(this.file, '..'), { recursive: true })
     const temporary = `${this.file}.${randomBytes(8).toString('hex')}.tmp`
     try {
-      await writeFile(temporary, JSON.stringify({ passwordHash: this.passwordHash, mustChange: this.mustChange }), { mode: 0o600, flag: 'wx' })
+      await writeFile(temporary, JSON.stringify({ passwordHash: this.passwordHash, mustChange: this.mustChange, sessions: Object.fromEntries(this.sessions) }), { mode: 0o600, flag: 'wx' })
       await rename(temporary, this.file)
     } catch (error) {
       await rm(temporary, { force: true })
@@ -46,6 +51,7 @@ export class ManagementAuth {
     if (typeof password !== 'string' || !timingSafeEqual(Buffer.from(await this.hash(password)), Buffer.from(this.passwordHash))) return undefined
     const token = randomBytes(32).toString('base64url')
     this.sessions.set(createHash('sha256').update(token).digest('hex'), Date.now() + lifetime)
+    await this.save()
     return { token, mustChange: this.mustChange }
   }
 
@@ -57,7 +63,10 @@ export class ManagementAuth {
     return { key, mustChange: this.mustChange }
   }
 
-  logout(key: string) { this.sessions.delete(key) }
+  async logout(key: string) {
+    this.sessions.delete(key)
+    await this.save()
+  }
 
   async changePassword(current: unknown, next: unknown) {
     if (typeof current !== 'string' || !timingSafeEqual(Buffer.from(await this.hash(current)), Buffer.from(this.passwordHash))) throw new Error('当前密码不正确。')
@@ -65,10 +74,10 @@ export class ManagementAuth {
     this.passwordHash = await this.hash(next)
     this.mustChange = false
     this.sessions.clear()
-    await this.save()
     const token = randomBytes(32).toString('base64url')
     const key = createHash('sha256').update(token).digest('hex')
     this.sessions.set(key, Date.now() + lifetime)
+    await this.save()
     return token
   }
 }

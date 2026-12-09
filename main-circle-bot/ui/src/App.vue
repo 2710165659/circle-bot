@@ -21,6 +21,7 @@ const statusError = ref('')
 const failure = ref('')
 const authenticated = ref(false)
 const mustChange = ref(false)
+const passwordMode = ref(false)
 const password = ref('')
 const newPassword = ref('')
 const passwordError = ref('')
@@ -76,14 +77,20 @@ async function changePassword() {
   try {
     const result = await request<{ token: string }>('/api/password', { currentPassword: password.value, newPassword: newPassword.value })
     localStorage.setItem('management-token', result.token)
-    password.value = ''; newPassword.value = ''; mustChange.value = false
+    password.value = ''; newPassword.value = ''; mustChange.value = false; passwordMode.value = false
   } catch (error) { passwordError.value = errorText(error) }
   finally { changingPassword.value = false }
 }
 async function logout() {
   try { await request('/api/logout') } catch {}
   localStorage.removeItem('management-token')
-  authenticated.value = false; mustChange.value = false; password.value = ''; newPassword.value = ''
+  authenticated.value = false; mustChange.value = false; passwordMode.value = false; password.value = ''; newPassword.value = ''
+}
+function cancelPasswordChange() {
+  passwordMode.value = false
+  passwordError.value = ''
+  password.value = ''
+  newPassword.value = ''
 }
 function escape(event: KeyboardEvent) { if (event.key === 'Escape') drawer.value = false }
 watch(page, view => { if (view === 'status') void loadStatus() })
@@ -100,7 +107,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <ConsoleLayout v-if="authenticated && !mustChange" v-model="drawer" :page="page" :account="status?.account?.username" :avatar="avatar" :authenticated="authenticated" @logout="logout" @change-password="mustChange = true">
+  <ConsoleLayout v-if="authenticated && !mustChange && !passwordMode" v-model="drawer" :page="page" :account="status?.account?.username" :avatar="avatar" :authenticated="authenticated" @logout="logout" @change-password="passwordMode = true">
     <StatusPage v-if="page === 'status'" :status="status" :avatar="avatar" :loading="loading" :error="statusError" @refresh="loadStatus(true)" @changed="loadStatus(true)" @failure="showFailure" />
     <MessagesPage v-else-if="page === 'messages'" />
     <ModelPage v-else-if="page === 'ai'" @failure="showFailure" />
@@ -110,14 +117,15 @@ onUnmounted(() => {
     <BotConfigsPage v-else />
   </ConsoleLayout>
   <main v-else class="grid min-h-dvh place-items-center bg-base-200 p-4">
-    <form class="card w-full max-w-sm border border-base-300 bg-base-100 shadow-sm" @submit.prevent="mustChange ? changePassword() : login()">
+    <form class="card w-full max-w-sm border border-base-300 bg-base-100 shadow-sm" @submit.prevent="mustChange || passwordMode ? changePassword() : login()">
       <div class="card-body gap-4">
-        <h1 class="text-xl font-semibold">{{ mustChange ? '修改管理密码' : '管理端登录' }}</h1>
-        <label v-if="mustChange" class="grid gap-1 text-sm">当前密码<input v-model="password" class="input input-bordered" type="password" autocomplete="current-password" required></label>
+        <h1 class="text-xl font-semibold">{{ mustChange || passwordMode ? '修改管理密码' : '管理端登录' }}</h1>
+        <label v-if="mustChange || passwordMode" class="grid gap-1 text-sm">当前密码<input v-model="password" class="input input-bordered" type="password" autocomplete="current-password" required></label>
         <label v-else class="grid gap-1 text-sm">密码<input v-model="password" class="input input-bordered" type="password" autocomplete="current-password" required></label>
-        <label v-if="mustChange" class="grid gap-1 text-sm">新密码<input v-model="newPassword" class="input input-bordered" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <label v-if="mustChange || passwordMode" class="grid gap-1 text-sm">新密码<input v-model="newPassword" class="input input-bordered" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
         <p v-if="passwordError" class="text-sm text-error" role="alert">{{ passwordError }}</p>
-        <button class="btn btn-primary" type="submit" :disabled="changingPassword">{{ mustChange ? '保存新密码' : '登录' }}</button>
+        <button class="btn btn-primary" type="submit" :disabled="changingPassword">{{ mustChange || passwordMode ? '保存新密码' : '登录' }}</button>
+        <button v-if="passwordMode && !mustChange" class="btn btn-ghost" type="button" @click="cancelPasswordChange">返回管理页</button>
       </div>
     </form>
   </main>
