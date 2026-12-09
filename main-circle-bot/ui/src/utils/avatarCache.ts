@@ -7,7 +7,8 @@ export async function cachedAvatar(identity: string, source: string | undefined)
   if (existing) return existing
   const url = imageUrl(source)
   if (!url) return undefined
-  const pending = fetch(`/api/avatar?${new URLSearchParams({ url })}`, { cache: 'no-store' })
+  const token = localStorage.getItem('management-token')
+  const pending = fetch(`/api/avatar?${new URLSearchParams({ url })}`, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : undefined })
     .then(async response => response.ok ? URL.createObjectURL(await response.blob()) : undefined)
     .catch(() => undefined)
   avatars.set(identity, pending)

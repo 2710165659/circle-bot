@@ -1,6 +1,6 @@
 # Circle Bot 管理台
 
-在 `onebot-circle-bot` 目录执行以下命令。Node.js 需要 22.15 或更新版本。
+在 `main-circle-bot` 目录执行以下命令。Node.js 需要 22.15 或更新版本。
 
 ```powershell
 npm ci

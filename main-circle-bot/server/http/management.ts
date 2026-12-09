@@ -20,10 +20,12 @@ import { maxSkillBytes } from '../storage/SkillLibrary.js'
 import type { SkillLibrary } from '../storage/SkillLibrary.js'
 import type { loadWebAssets } from './WebAssets.js'
 import { header, json, rawBody } from './http.js'
+import type { ManagementAuth } from './ManagementAuth.js'
 import type { LiveUpdates } from './LiveUpdates.js'
 
 interface Dependencies {
   assets: Awaited<ReturnType<typeof loadWebAssets>>
+  auth: ManagementAuth
   aiConfig: AIConfig
   botRuntimeConfig: BotRuntimeConfig
   bot: ReturnType<typeof createBot>
@@ -36,7 +38,7 @@ interface Dependencies {
   updates: LiveUpdates
 }
 
-export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates }: Dependencies) {
+export function createManagementServer({ assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates }: Dependencies) {
   let mutation: Promise<unknown> = Promise.resolve()
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -53,6 +55,31 @@ export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot
     if (!host || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) || request.headers['sec-fetch-site'] === 'cross-site') {
       return json(response, 403, { error: '管理页仅供本地访问' })
     }
+    const token = header(request, 'authorization')?.replace(/^Bearer\s+/i, '')
+    if (request.method === 'POST' && url.pathname === '/api/login') {
+      try {
+        const body = JSON.parse((await rawBody(request)).toString('utf8'))
+        const result = await auth.login(body?.password)
+        return result ? json(response, 200, result) : json(response, 401, { error: '密码不正确。' })
+      } catch { return json(response, 400, { error: '登录请求无效。' }) }
+    }
+    const session = auth.authenticate(token)
+    if (request.method === 'GET' && url.pathname === '/api/auth') return json(response, 200, { authenticated: !!session, mustChange: session?.mustChange ?? false })
+    if (request.method === 'POST' && url.pathname === '/api/password') {
+      if (!session) return json(response, 401, { error: '请先登录。' })
+      try {
+        const body = JSON.parse((await rawBody(request)).toString('utf8'))
+        const nextToken = await auth.changePassword(body?.currentPassword, body?.newPassword)
+        return json(response, 200, { token: nextToken, mustChange: false })
+      } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : '密码修改失败。' }) }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/logout') {
+      if (session) auth.logout(session.key)
+      return json(response, 200, { loggedOut: true })
+    }
+    if (!session) return json(response, 401, { error: '请先登录。' })
+    if (session?.mustChange && url.pathname.startsWith('/api/') && !['/api/auth', '/api/password', '/api/logout'].includes(url.pathname)) return json(response, 403, { error: '请先修改初始密码。' })
+    const asset = assets.get(url.pathname)
     if (request.method === 'GET') {
       if (url.pathname === '/api/avatar') {
         const source = imageUrl(url.searchParams.get('url'))
@@ -118,7 +145,6 @@ export function createManagementServer({ assets, aiConfig, botRuntimeConfig, bot
         if (target) return json(response, 200, appId ? store.history({ appId, kind, target }, url.searchParams.get('before') ?? undefined) : { messages: [] })
         return json(response, 200, { messages: bot.messages[kind] })
       }
-      const asset = assets.get(url.pathname)
       if (asset) {
         response.writeHead(200, { 'Content-Type': asset.type })
         response.end(asset.content)

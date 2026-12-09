@@ -7,6 +7,7 @@ import { ScheduledMessages } from './mcps/qqbot-mcp-bridge/ScheduledMessages.js'
 import { MCPConfig } from './mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { BotConfig } from './config/BotConfig.js'
 import { createManagementServer } from './http/management.js'
+import { ManagementAuth } from './http/ManagementAuth.js'
 import { LiveUpdates } from './http/LiveUpdates.js'
 import { loadWebAssets } from './http/WebAssets.js'
 import { createBot } from './services/bot.js'
@@ -20,6 +21,8 @@ const port = Number(process.env.CIRCLE_UI_PORT ?? 3000)
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid CIRCLE_UI_PORT')
 
 const assets = process.argv.includes('--dev') ? new Map() : await loadWebAssets()
+const auth = new ManagementAuth()
+await auth.load()
 
 const store = new MessageStore()
 const schedules = new ScheduledMessages(store)
@@ -38,7 +41,7 @@ const botConfig = new BotConfig()
 await botConfig.load()
 const directory = new ConversationDirectory(store.db)
 const bot = createBot({ accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, store, updates, mode: mode as EventMode })
-const server = createManagementServer({ assets, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
+const server = createManagementServer({ assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
 
 server.listen(port, '127.0.0.1', () => {
   bot.startEvents()
