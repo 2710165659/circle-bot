@@ -39,9 +39,9 @@ export class QQBridge {
       if (this.schedules && name === 'qq_schedule_cancel') return this.schedules.cancel(scope, scheduleCancelSchema.parse(args).ref)
       throw new Error('工具不存在。')
     } catch (error) {
-      if (error instanceof QQApiError) throw new Error(`QQ 操作失败（${error.code ?? error.status}）。`)
+      if (error instanceof QQApiError) throw new Error(`QQ 操作失败（${error.code ?? error.status}）。`, { cause: error })
       if (error instanceof Error && error.name === 'ZodError') throw new Error('工具参数格式错误。')
-      if (error instanceof Error && 'code' in error) throw new Error(`文件操作失败（${String(error.code)}）。`)
+      if (error instanceof Error && 'code' in error) throw new Error(`文件操作失败（${String(error.code)}）。`, { cause: error })
       throw error
     }
   }

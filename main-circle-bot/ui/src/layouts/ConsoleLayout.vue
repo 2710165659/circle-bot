@@ -12,6 +12,7 @@ const emit = defineEmits<{ logout: []; changePassword: [] }>()
   <div class="drawer h-dvh lg:drawer-open">
     <input id="console-drawer" v-model="drawer" type="checkbox" class="drawer-toggle" aria-hidden="true" tabindex="-1">
     <div class="drawer-content flex min-h-0 min-w-0 flex-col bg-base-200">
+      <a class="skip-link" href="#main-content">跳到主要内容</a>
       <header class="navbar min-h-16 shrink-0 gap-3 border-b border-base-300 bg-base-100 px-4 sm:px-7">
         <button type="button" class="btn btn-square btn-ghost btn-sm lg:hidden" aria-label="打开导航" aria-controls="sidebar" :aria-expanded="drawer" @click="drawer = !drawer"><NavIcon name="menu" /></button>
         <div class="breadcrumbs min-w-0 text-sm"><ul><li class="text-base-content/65">{{ sectionTitle(page) ?? '管理台' }}</li><li><h1 class="font-semibold">{{ labels[page] }}</h1></li></ul></div>
@@ -26,7 +27,7 @@ const emit = defineEmits<{ logout: []; changePassword: [] }>()
           </ul>
         </div>
       </header>
-      <main class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7" :class="page === 'messages' ? 'overflow-hidden' : 'overflow-auto'">
+      <main id="main-content" class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7" :class="page === 'messages' ? 'overflow-hidden' : 'overflow-auto'" tabindex="-1">
         <div class="mx-auto max-w-6xl" :class="{ 'h-full': page === 'messages' }"><slot /></div>
       </main>
     </div>
