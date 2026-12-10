@@ -1,0 +1,36 @@
+{
+  "name": "@local/dsh-plugin-mcp-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Streamable HTTP MCP access to a configured DSH session.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "tools.js",
+    "session.js",
+    "history.js",
+    "http.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale",
+    "icon.svg"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "zod": "^4.6.7"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}

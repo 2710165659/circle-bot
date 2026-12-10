@@ -1,0 +1,51 @@
+import { z } from 'zod'
+
+const image = z.strictObject({
+  mediaType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+  data: z.string().min(1).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+  name: z.string().optional()
+})
+const prompt = z.string().refine(value => value.trim().length > 0, 'Prompt must contain non-whitespace text.')
+const key = z.string().min(1)
+const waitMs = z.number().int().min(0).max(300000)
+
+const definitions = {
+  dsh_send: {
+    description: 'Submit one task to the configured DSH session and return admission immediately, without waiting for model output. Reuse the same idempotencyKey only when retrying the same task.',
+    schema: z.strictObject({ prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']), images: z.array(image).optional() }),
+    readOnly: false
+  },
+  dsh_status: {
+    description: 'Read session execution state. Optional waitMs waits for idle, pending input, or timeout. Retrieve replies only through dsh_history.',
+    schema: z.strictObject({ waitMs: waitMs.default(0) }),
+    readOnly: true
+  },
+  dsh_history: {
+    description: 'Retrieve replies and messages incrementally from the durable session log, not the current model context. Start sinceSeq at -1, then use nextSeq; continue immediately while hasMore is true. Truncation discards the tail of individual messages.',
+    schema: z.strictObject({ sinceSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER), role: z.enum(['user', 'assistant', 'tool', 'all']), includeToolCalls: z.boolean(), maxCharsPerMessage: z.number().int().min(1).max(100000) }),
+    readOnly: true
+  },
+  dsh_interrupt: {
+    description: 'Optionally clear queued input, cancel the active turn, and wait up to waitMs for idle or pending input. Cancellation admission does not guarantee the turn has stopped.',
+    schema: z.strictObject({ clearQueue: z.boolean(), waitMs }),
+    readOnly: false
+  },
+  dsh_send_batch: {
+    description: 'Submit prompts in order as queued work. Retry with the same idempotencyKey and identical prompts after partial failure; accepted items are deduplicated by DSH.',
+    schema: z.strictObject({ prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
+    readOnly: false
+  }
+}
+
+export const tools = Object.entries(definitions).map(([name, definition]) => ({
+  name,
+  description: definition.description,
+  inputSchema: z.toJSONSchema(definition.schema),
+  annotations: { readOnlyHint: definition.readOnly, destructiveHint: name === 'dsh_interrupt', idempotentHint: true, openWorldHint: false }
+}))
+
+export function parseToolArguments(name, args) {
+  const definition = definitions[name]
+  if (!Object.hasOwn(definitions, name)) throw new Error(`Unknown tool: ${name}`)
+  return definition.schema.parse(args)
+}

@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createServer } from 'node:http'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { createSessionTools } from '../session.js'
+import { createMcpHandler } from '../http.js'
+import { historyPage } from '../history.js'
+import { parseToolArguments } from '../tools.js'
+
+const historyArgs = { sinceSeq: -1, role: 'all', includeToolCalls: false, maxCharsPerMessage: 1000 }
+const state = { cursor: 0, running: false, queue: [], pendingInput: [] }
+const event = (seq, text) => ({ seq, time: seq, type: 'user/message', data: { content: [{ type: 'text', text }] } })
+
+function fixture(overrides = {}, events = []) {
+  const calls = []
+  const controller = {
+    state: async () => state,
+    prompt: async request => { calls.push(request); return { accepted: true } },
+    ...overrides
+  }
+  return { call: createSessionTools(controller, { readSession: async () => ({ events }) }, 'session-test'), calls }
+}
+
+test('history reads actual DSH user shape and removes embedded tool calls and reasoning', () => {
+  const events = [event(0, 'hello'), { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'reasoning', text: 'private' }, { type: 'text', text: 'reply' }, { type: 'tool-call', name: 'shell', arguments: '{}' }] } } }, { seq: 2, type: 'tool/call', data: { name: 'shell', arguments: '{}' } }]
+  const result = historyPage(events, historyArgs)
+  assert.deepEqual(result.messages.map(item => item.text), ['hello', 'reply'])
+  assert.equal(result.nextSeq, 2)
+  assert.equal(historyPage(events, { ...historyArgs, includeToolCalls: true }).messages.length, 3)
+})
+
+test('history paginates without skipping events and advances past filtered events', () => {
+  const events = Array.from({ length: 102 }, (_, seq) => event(seq, `message ${seq}`))
+  const first = historyPage(events, historyArgs)
+  assert.equal(first.messages.length, 100)
+  assert.equal(first.nextSeq, 99)
+  assert.equal(first.hasMore, true)
+  assert.equal(historyPage(events, { ...historyArgs, sinceSeq: first.nextSeq }).messages.length, 2)
+  assert.equal(historyPage(events, { ...historyArgs, role: 'assistant' }).nextSeq, 101)
+  assert.equal(historyPage(events, { ...historyArgs, maxCharsPerMessage: 1 }).truncated, true)
+})
+
+test('validation rejects malformed calls before accessing DSH', async () => {
+  for (const [name, args] of [['dsh_status', { waitMs: 1.5 }], ['dsh_history', { ...historyArgs, sinceSeq: -2 }], ['dsh_send', { prompt: ' ', mode: 'queue', idempotencyKey: 'k' }], ['dsh_status', { extra: true }], ['toString', {}]]) assert.throws(() => parseToolArguments(name, args))
+  const { call, calls } = fixture()
+  await assert.rejects(call('dsh_send', {}))
+  assert.equal(calls.length, 0)
+})
+
+test('single and batch admission use deterministic distinct request IDs', async () => {
+  const { call, calls } = fixture()
+  const input = { prompt: 'task', mode: 'queue', idempotencyKey: 'key', images: [{ mediaType: 'image/png', data: 'YQ==' }] }
+  const first = await call('dsh_send', input)
+  assert.equal(first.requestId, (await call('dsh_send', input)).requestId)
+  const batch = await call('dsh_send_batch', { prompts: ['one', 'two'], idempotencyKey: 'key' })
+  assert.equal(new Set([first.requestId, ...batch.map(item => item.requestId)]).size, 3)
+  assert.equal(calls[0].content[1].type, 'image')
+  assert.equal(first.turnId, null)
+})
+
+test('batch reports accepted prefix and retry resumes with same IDs', async () => {
+  let failing = true
+  const seen = []
+  const { call } = fixture({ prompt: async request => {
+    seen.push(request.requestId)
+    if (failing && seen.length === 2) throw new Error('offline')
+    return { accepted: true }
+  } })
+  const args = { prompts: ['one', 'two'], idempotencyKey: 'batch' }
+  await assert.rejects(call('dsh_send_batch', args), error => {
+    const detail = JSON.parse(error.message)
+    assert.equal(detail.accepted.length, 1)
+    assert.equal(detail.failedIndex, 1)
+    return true
+  })
+  failing = false
+  await call('dsh_send_batch', args)
+  assert.deepEqual(seen.slice(0, 2), seen.slice(2))
+})
+
+test('status limits log to snapshot cursor and returns wait state without reply text', async () => {
+  const events = [{ seq: 0, type: 'turn/start', data: { turn: 1 } }, { seq: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } }]
+  const { call } = fixture({ wait: async () => ({ state: { ...state, running: true }, output: { text: 'hidden' } }) }, events)
+  const result = await call('dsh_status', { waitMs: 10 })
+  assert.equal(result.running, true)
+  assert.equal(result.turn.turn, 1)
+  assert.equal(result.lastTurn, null)
+  assert.equal(JSON.stringify(result).includes('hidden'), false)
+})
+
+test('interrupt removes queue before cancelling, tolerates consumed items and awaits cancellation', async () => {
+  const operations = []
+  const { call } = fixture({
+    state: async () => ({ ...state, running: true, queue: [{ id: 'a' }, { id: 'b' }] }),
+    updateQueue: async ({ itemId }) => {
+      operations.push(itemId)
+      if (itemId === 'b') throw Object.assign(new Error('claimed'), { code: 'session/queue-item-not-found' })
+      return { accepted: true }
+    },
+    cancel: async () => { operations.push('cancel'); return { accepted: true } },
+    wait: async () => { operations.push('wait'); return { state } }
+  })
+  assert.deepEqual(await call('dsh_interrupt', { clearQueue: true, waitMs: 10 }), { cancelled: true, removed: 1 })
+  assert.deepEqual(operations, ['a', 'b', 'cancel', 'wait'])
+})
+
+test('interrupt propagates wait failures and caller cancellation', async () => {
+  const { call } = fixture({ wait: async () => { throw new Error('disconnected') } })
+  await assert.rejects(call('dsh_interrupt', { clearQueue: false, waitMs: 10 }), /disconnected/)
+  await assert.rejects(call('dsh_status', {}, AbortSignal.abort(new Error('aborted'))), /aborted/)
+})
+
+test('MCP HTTP client initializes, lists five tools, calls and receives validation errors', async t => {
+  const { call } = fixture()
+  const handler = createMcpHandler(call, 'test-token')
+  const server = createServer(handler)
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const url = new URL(`http://127.0.0.1:${server.address().port}/mcp`)
+  const client = new Client({ name: 'test-client', version: '1.0.0' })
+  t.after(async () => { await client.close(); await handler.close(); await new Promise(resolve => server.close(resolve)) })
+  assert.equal((await fetch(url, { method: 'POST' })).status, 401)
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: 'Bearer test-token' } } }))
+  assert.equal((await client.listTools()).tools.length, 5)
+  const result = await client.callTool({ name: 'dsh_send', arguments: { prompt: 'hello', mode: 'queue', idempotencyKey: 'http' } })
+  assert.equal(JSON.parse(result.content[0].text).accepted, true)
+  assert.equal((await client.callTool({ name: 'dsh_status', arguments: { waitMs: -1 } })).isError, true)
+  assert.equal((await client.callTool({ name: 'dsh_status', arguments: {} })).isError, undefined)
+})

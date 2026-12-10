@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH session MCP",
+    "description": "Exposes five DSH session tools over Streamable HTTP: send, status, incremental history, interrupt, and batch send."
+  }
+}

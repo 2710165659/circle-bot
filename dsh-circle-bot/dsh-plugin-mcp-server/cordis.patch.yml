@@ -1,0 +1,7 @@
+- insert:
+    - id: dsh-plugin-mcp-server
+      name: '@local/dsh-plugin-mcp-server'
+      config:
+        sessionId: ''
+        path: /mcp/circle-bot
+        token: ''

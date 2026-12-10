@@ -1,0 +1,88 @@
+import { createHash } from 'node:crypto'
+import { currentTurn, lastTurn, historyPage } from './history.js'
+import { parseToolArguments } from './tools.js'
+
+function stableRequestId(key, operation, index = null) {
+  return `dsh-mcp:${createHash('sha256').update(JSON.stringify([operation, key, index])).digest('hex')}`
+}
+
+function promptContent(prompt, images = []) {
+  return [{ type: 'text', text: prompt }, ...images.map(image => ({ type: 'image', ...image }))]
+}
+
+export function createSessionTools(controller, query, sessionId) {
+  const id = () => {
+    if (!sessionId) throw new Error('Configure sessionId before calling DSH MCP tools.')
+    return sessionId
+  }
+  const readState = signal => controller.state({ sessionId: id() }, signal)
+  const readLog = async () => (await query.readSession(id())).events
+  const wait = async (state, waitMs, signal) => {
+    if (!waitMs) return state
+    try {
+      return (await controller.wait({ sessionId: id(), timeoutMs: waitMs, afterSeq: state.cursor, maxMessages: 1 }, signal)).state
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error?.code !== 'session/wait-timeout') throw error
+      return readState(signal)
+    }
+  }
+  const admit = async (args, requestId, signal) => {
+    signal.throwIfAborted()
+    const result = await controller.prompt({ requestId, sessionId: id(), mode: args.mode, content: promptContent(args.prompt, args.images) }, signal)
+    if (result.accepted !== true) throw new Error('DSH did not accept the prompt.')
+  }
+
+  return async (name, input = {}, signal = new AbortController().signal) => {
+    const args = parseToolArguments(name, input)
+    signal.throwIfAborted()
+    if (name === 'dsh_send') {
+      const requestId = stableRequestId(args.idempotencyKey, name)
+      await admit(args, requestId, signal)
+      const state = await readState(signal)
+      const events = (await readLog()).filter(event => event.seq <= state.cursor)
+      const index = state.queue?.findIndex(item => item.rpcId === requestId) ?? -1
+      const message = events.find(event => event.type === 'user/message' && event.data?.source?.rpcId === requestId)
+      const start = message && events.findLast(event => event.type === 'turn/start' && event.seq < message.seq)
+      return { accepted: true, requestId, turnId: start?.data?.turn ?? null, queuePosition: index + 1, asOfSeq: state.cursor }
+    }
+    if (name === 'dsh_send_batch') {
+      const results = []
+      for (const [index, prompt] of args.prompts.entries()) {
+        const requestId = stableRequestId(args.idempotencyKey, name, index)
+        try {
+          await admit({ prompt, mode: 'queue' }, requestId, signal)
+        } catch (error) {
+          throw new Error(JSON.stringify({ message: error instanceof Error ? error.message : String(error), accepted: results, failedIndex: index }), { cause: error })
+        }
+        results.push({ requestId })
+      }
+      return results
+    }
+    if (name === 'dsh_status') {
+      const state = await wait(await readState(signal), args.waitMs, signal)
+      const events = (await readLog()).filter(event => event.seq <= state.cursor)
+      return { running: state.running, turn: currentTurn(events), lastEventSeq: state.cursor, inbox: state.queue?.length ?? 0, lastTurn: lastTurn(events), pendingApprovals: state.pendingInput.filter(item => item === 'approval') }
+    }
+    if (name === 'dsh_history') return historyPage(await readLog(), args)
+    if (name === 'dsh_interrupt') {
+      let removed = 0
+      const before = await readState(signal)
+      if (args.clearQueue) {
+        for (const item of before.queue ?? []) {
+          signal.throwIfAborted()
+          try {
+            const result = await controller.updateQueue({ sessionId: id(), itemId: item.id, action: { kind: 'remove' } })
+            if (result.accepted) removed++
+          } catch (error) {
+            if (error?.code !== 'session/queue-item-not-found') throw error
+          }
+        }
+      }
+      const state = await readState(signal)
+      const cancelled = state.running ? (await controller.cancel({ sessionId: id() })).accepted === true : false
+      await wait(state, args.waitMs, signal)
+      return { cancelled, removed }
+    }
+  }
+}

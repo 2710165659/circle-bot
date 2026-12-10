@@ -1,11 +1,11 @@
-# dsh 档案 lean（精简 Web 档案）
+# dsh 档案 cicle-bot-profile（精简 Web 档案）
 
 以 Web 界面为底的精简档案：保留 `dsh-base` + `dsh-web-app` 两层里的全部 Web 插件，
 关闭内置的四种模式，只留一个精简模式 `lean`，权限固定为「完全放开」。
 
-本目录是运行中那份档案的本地副本，四个文件逐字节一致，可以直接整目录拷贝出来保管或比对。
+本目录原本是运行中那份档案的本地副本，现已重命名为 `cicle-bot-profile` 并复制到 `$DSH_HOME/profiles/cicle-bot-profile`。
 DSH 的启动器只认 `$DSH_HOME/profiles/<名字>` 下的档案目录，并且 `--profile` 只接受名字、
-不接受路径，所以要让这份副本真正跑起来，需要把目录放到 `$DSH_HOME/profiles/lean`。
+不接受路径，所以要让这份副本真正跑起来，需要把目录放到 `$DSH_HOME/profiles/cicle-bot-profile`。
 
 ## 与 web 档案的差别
 
@@ -31,10 +31,10 @@ DSH 的启动器只认 `$DSH_HOME/profiles/<名字>` 下的档案目录，并且
 
 ## 启动
 
-档案名是 `lean`，用 DSH 启动器按名字启动即可：
+档案名是 `cicle-bot-profile`，用 DSH 启动器按名字启动即可：
 
 ```powershell
-dsh --profile lean --port 47999
+dsh --profile cicle-bot-profile --port 47999
 ```
 
 注意要用 Desktop 安装自带的那份 `dsh`（应用目录下 `resources/runtime/cli/bin` 里的），
