@@ -1,3 +1,4 @@
+import { dataDirectory } from '../../config/paths.js'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -36,7 +37,7 @@ export class MessageStore {
   readonly db: DatabaseSync
   readonly trajectory: TrajectoryStore
 
-  constructor(directory = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'db')) {
+  constructor(directory = resolve(dataDirectory, 'db')) {
     mkdirSync(directory, { recursive: true })
     this.db = new DatabaseSync(resolve(directory, 'messages.sqlite'))
     this.db.exec(`

@@ -1,3 +1,5 @@
+import { dshTools } from '../../../shared/dshTools.js'
+import { dataDirectory } from '../../config/paths.js'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -27,16 +29,20 @@ function connection(entry: MCPEntry) {
 }
 
 function builtin(): MCPEntry {
-  return { id: 'qq', name: 'QQ', transport: 'builtin', enabled: true, tools: null }
+  return { id: 'qq', name: 'QQ 发送', transport: 'builtin', enabled: true, tools: null }
 }
 
 function deepSeek(): MCPEntry {
   return { id: 'deepseek', name: 'DeepSeek', transport: 'builtin', enabled: true, tools: deepSeekTools.map(tool => tool.name) }
 }
 
+function dsh(): MCPEntry {
+  return { id: 'dsh', name: 'DSH', transport: 'builtin', enabled: true, tools: null, catalog: [...dshTools] }
+}
+
 export class MCPConfig {
-  readonly file = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config', 'mcp.json')
-  entries: MCPEntry[] = [builtin(), deepSeek()]
+  readonly file = resolve(dataDirectory, 'config', 'mcp.json')
+  entries: MCPEntry[] = [builtin(), deepSeek(), dsh()]
 
   async load() {
     let saved
@@ -63,7 +69,7 @@ export class MCPConfig {
     const group = saved.version === 6 ? schema.parse(saved.group).entries : legacy(scoped ? saved.group : saved)
     const direct = saved.version === 6 ? schema.parse(saved.private).entries : scoped ? legacy(saved.private) : structuredClone(group)
     const permissions: Record<string, string[]> = {}
-    this.entries = [builtin(), deepSeek()]
+    this.entries = [builtin(), deepSeek(), dsh()]
     for (const [kind, entries] of [['group', group], ['private', direct]] as const) {
       for (const entry of entries) {
         if (entry.transport === 'builtin') {
@@ -95,19 +101,19 @@ export class MCPConfig {
       if (ids.has(entry.id)) throw new Error('MCP 标识重复。')
       ids.add(entry.id)
       if (entry.transport === 'builtin') {
-        if (!['qq', 'deepseek'].includes(entry.id)) throw new Error('未知内置 MCP。')
+        if (!['qq', 'deepseek', 'dsh'].includes(entry.id)) throw new Error('未知内置 MCP。')
         continue
       }
-      if (['qq', 'deepseek'].includes(entry.id)) throw new Error('需要保留内置 MCP。')
+      if (['qq', 'deepseek', 'dsh'].includes(entry.id)) throw new Error('需要保留内置 MCP。')
       const url = new URL(entry.url ?? '')
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请填写 HTTP 或 HTTPS 地址。')
       new Headers(entry.headers)
     }
-    for (const entry of settings.entries) if (entry.transport === 'builtin' && entry.id !== 'qq' && entry.id !== 'deepseek') throw new Error('未知内置 MCP。')
+    for (const entry of settings.entries) if (entry.transport === 'builtin' && entry.id !== 'qq' && entry.id !== 'deepseek' && entry.id !== 'dsh') throw new Error('未知内置 MCP。')
     for (const id of ['qq', 'deepseek']) if (!ids.has(id)) throw new Error(`需要保留内置 ${id === 'qq' ? 'QQ' : 'DeepSeek'} MCP。`)
     const qq = settings.entries.find(entry => entry.id === 'qq')!
     const ds = settings.entries.find(entry => entry.id === 'deepseek')!
-    return { entries: [{ ...builtin(), enabled: true }, { ...deepSeek(), enabled: true }, ...settings.entries.filter(entry => entry.id !== 'qq' && entry.id !== 'deepseek').map(entry => ({ ...entry, enabled: true }))] }
+    return { entries: [{ ...builtin(), enabled: true }, { ...deepSeek(), enabled: true }, dsh(), ...settings.entries.filter(entry => entry.id !== 'qq' && entry.id !== 'deepseek' && entry.id !== 'dsh').map(entry => ({ ...entry, enabled: true }))] }
   }
 
   publicSettings() {
@@ -117,6 +123,7 @@ export class MCPConfig {
   async save(value: unknown) {
     const { entries } = this.parse(value)
     for (const entry of entries) {
+      if (entry.transport === 'builtin') continue
       const previous = this.entries.find(old => old.id === entry.id)
       if (entry.headers === undefined) entry.headers = previous?.headers
       if (previous && connection(previous) !== connection(entry)) entry.catalog = undefined

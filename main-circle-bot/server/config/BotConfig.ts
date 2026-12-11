@@ -1,3 +1,4 @@
+import { dataDirectory } from './paths.js'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -16,7 +17,7 @@ interface BotConfiguration {
 export class BotConfig {
   #configuration: BotConfiguration = { activeAppId: null, bots: [] }
   hasConfiguration = false
-  readonly directory = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config')
+  readonly directory = resolve(dataDirectory, 'config')
   readonly file = resolve(this.directory, 'qq-bots.json')
 
   async load() {

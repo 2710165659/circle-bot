@@ -111,7 +111,7 @@ test('interrupt propagates wait failures and caller cancellation', async () => {
   await assert.rejects(call('dsh_status', {}, AbortSignal.abort(new Error('aborted'))), /aborted/)
 })
 
-test('MCP HTTP client initializes, lists five tools, calls and receives validation errors', async t => {
+test('MCP HTTP client initializes, lists seven tools, calls and receives validation errors', async t => {
   const { call } = fixture()
   const handler = createMcpHandler(call, 'test-token')
   const server = createServer(handler)
@@ -121,7 +121,7 @@ test('MCP HTTP client initializes, lists five tools, calls and receives validati
   t.after(async () => { await client.close(); await handler.close(); await new Promise(resolve => server.close(resolve)) })
   assert.equal((await fetch(url, { method: 'POST' })).status, 401)
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: 'Bearer test-token' } } }))
-  assert.equal((await client.listTools()).tools.length, 5)
+  assert.equal((await client.listTools()).tools.length, 7)
   const result = await client.callTool({ name: 'dsh_send', arguments: { prompt: 'hello', mode: 'queue', idempotencyKey: 'http' } })
   assert.equal(JSON.parse(result.content[0].text).accepted, true)
   assert.equal((await client.callTool({ name: 'dsh_status', arguments: { waitMs: -1 } })).isError, true)

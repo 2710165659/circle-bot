@@ -9,30 +9,43 @@ const prompt = z.string().refine(value => value.trim().length > 0, 'Prompt must 
 const key = z.string().min(1)
 const waitMs = z.number().int().min(0).max(300000)
 
+const sessionId = z.string().min(1).optional().describe('Target DSH session ID. Circle Bot supplies the current conversation session when omitted.')
+const source = z.strictObject({ appId: z.string().regex(/^[\w-]{1,100}$/), kind: z.enum(['group', 'private']), target: z.string().regex(/^[\w-]{1,200}$/) })
+
 const definitions = {
+  dsh_new_session: {
+    description: 'Open a new DSH session in the source conversation workspace. Returns sessionId and workspaceId. Optionally submit an initial prompt asynchronously; use the returned ID with dsh_send, dsh_status and dsh_history.',
+    schema: z.strictObject({ source: source.optional(), agentPreset: z.string().min(1).optional(), prompt: prompt.optional(), idempotencyKey: key }),
+    readOnly: false
+  },
+  dsh_list_sessions: {
+    description: 'List DSH sessions with cursor pagination. Pass nextCursor back as cursor. Optionally filter by workspaceId.',
+    schema: z.strictObject({ limit: z.number().int().min(1).max(100).default(20), cursor: z.string().optional(), workspaceId: z.string().optional() }),
+    readOnly: true
+  },
   dsh_send: {
-    description: 'Submit one task to the configured DSH session and return admission immediately, without waiting for model output. Reuse the same idempotencyKey only when retrying the same task.',
-    schema: z.strictObject({ prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']), images: z.array(image).optional() }),
+    description: 'Submit one task to the target DSH session and return admission immediately, without waiting for model output. Reuse the same idempotencyKey only when retrying the same task.',
+    schema: z.strictObject({ sessionId, prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']).default('queue'), images: z.array(image).optional() }),
     readOnly: false
   },
   dsh_status: {
     description: 'Read session execution state. Optional waitMs waits for idle, pending input, or timeout. Retrieve replies only through dsh_history.',
-    schema: z.strictObject({ waitMs: waitMs.default(0) }),
+    schema: z.strictObject({ sessionId, waitMs: waitMs.default(0) }),
     readOnly: true
   },
   dsh_history: {
     description: 'Retrieve replies and messages incrementally from the durable session log, not the current model context. Start sinceSeq at -1, then use nextSeq; continue immediately while hasMore is true. Truncation discards the tail of individual messages.',
-    schema: z.strictObject({ sinceSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER), role: z.enum(['user', 'assistant', 'tool', 'all']), includeToolCalls: z.boolean(), maxCharsPerMessage: z.number().int().min(1).max(100000) }),
+    schema: z.strictObject({ sessionId, sinceSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(-1), role: z.enum(['user', 'assistant', 'tool', 'all']).default('all'), includeToolCalls: z.boolean().default(false), maxCharsPerMessage: z.number().int().min(1).max(100000).default(20000) }),
     readOnly: true
   },
   dsh_interrupt: {
     description: 'Optionally clear queued input, cancel the active turn, and wait up to waitMs for idle or pending input. Cancellation admission does not guarantee the turn has stopped.',
-    schema: z.strictObject({ clearQueue: z.boolean(), waitMs }),
+    schema: z.strictObject({ sessionId, clearQueue: z.boolean().default(false), waitMs: waitMs.default(0) }),
     readOnly: false
   },
   dsh_send_batch: {
     description: 'Submit prompts in order as queued work. Retry with the same idempotencyKey and identical prompts after partial failure; accepted items are deduplicated by DSH.',
-    schema: z.strictObject({ prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
+    schema: z.strictObject({ sessionId, prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
     readOnly: false
   }
 }
@@ -41,7 +54,7 @@ export const tools = Object.entries(definitions).map(([name, definition]) => ({
   name,
   description: definition.description,
   inputSchema: z.toJSONSchema(definition.schema),
-  annotations: { readOnlyHint: definition.readOnly, destructiveHint: name === 'dsh_interrupt', idempotentHint: true, openWorldHint: false }
+  annotations: { readOnlyHint: definition.readOnly, destructiveHint: name === 'dsh_interrupt', idempotentHint: !['dsh_new_session', 'dsh_interrupt'].includes(name), openWorldHint: false }
 }))
 
 export function parseToolArguments(name, args) {

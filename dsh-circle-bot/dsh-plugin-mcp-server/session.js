@@ -10,7 +10,7 @@ function promptContent(prompt, images = []) {
   return [{ type: 'text', text: prompt }, ...images.map(image => ({ type: 'image', ...image }))]
 }
 
-export function createSessionTools(controller, query, sessionId) {
+function sessionTools(controller, query, sessionId) {
   const id = () => {
     if (!sessionId) throw new Error('Configure sessionId before calling DSH MCP tools.')
     return sessionId
@@ -44,7 +44,7 @@ export function createSessionTools(controller, query, sessionId) {
       const index = state.queue?.findIndex(item => item.rpcId === requestId) ?? -1
       const message = events.find(event => event.type === 'user/message' && event.data?.source?.rpcId === requestId)
       const start = message && events.findLast(event => event.type === 'turn/start' && event.seq < message.seq)
-      return { accepted: true, requestId, turnId: start?.data?.turn ?? null, queuePosition: index + 1, asOfSeq: state.cursor }
+      return { sessionId: id(), accepted: true, requestId, turnId: start?.data?.turn ?? null, queuePosition: index + 1, asOfSeq: state.cursor }
     }
     if (name === 'dsh_send_batch') {
       const results = []
@@ -84,5 +84,24 @@ export function createSessionTools(controller, query, sessionId) {
       await wait(state, args.waitMs, signal)
       return { cancelled, removed }
     }
+  }
+}
+
+export function createSessionTools(controller, query, defaultSessionId = '', sessions) {
+  return async (name, input = {}, signal = new AbortController().signal) => {
+    const args = parseToolArguments(name, input)
+    if (name === 'dsh_list_sessions') {
+      if (!sessions) throw new Error('Enable the Circle API plugin to list sessions.')
+      return sessions.list(args, signal)
+    }
+    if (name === 'dsh_new_session') {
+      if (!sessions || !args.source) throw new Error('A conversation source is required to create a session.')
+      if (args.prompt && !args.idempotencyKey) throw new Error('idempotencyKey is required with prompt.')
+      const created = await sessions.create({ source: args.source, reuse: false, agentPreset: args.agentPreset, idempotencyKey: args.idempotencyKey })
+      if (!args.prompt) return created
+      const sent = await sessionTools(controller, query, created.sessionId)('dsh_send', { prompt: args.prompt, idempotencyKey: args.idempotencyKey, mode: 'queue' }, signal)
+      return { ...created, ...sent }
+    }
+    return sessionTools(controller, query, args.sessionId ?? defaultSessionId)(name, args, signal)
   }
 }

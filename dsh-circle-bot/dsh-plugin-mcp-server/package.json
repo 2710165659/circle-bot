@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Streamable HTTP MCP access to a configured DSH session.",
+  "description": "DSH session management and asynchronous execution over Streamable HTTP MCP.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

@@ -1,0 +1,6 @@
+- insert:
+    - id: dsh-plugin-circle-api
+      name: '@local/dsh-plugin-circle-api'
+      config:
+        token: !!js process.env.CIRCLE_DSH_API_TOKEN
+        home: !!js process.env.DSH_HOME

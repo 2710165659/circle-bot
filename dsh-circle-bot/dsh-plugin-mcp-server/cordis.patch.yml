@@ -4,4 +4,4 @@
       config:
         sessionId: ''
         path: /mcp/circle-bot
-        token: ''
+        token: !!js process.env.CIRCLE_DSH_MCP_TOKEN

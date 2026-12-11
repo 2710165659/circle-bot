@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH 会话 MCP",
-    "description": "通过 Streamable HTTP 暴露五个 DSH 会话工具：发送、状态、增量历史、中断和批量发送。"
+    "description": "通过 Streamable HTTP 提供新建会话、分页会话列表、异步发送、状态、历史、中断和批量发送七个工具。"
   }
 }

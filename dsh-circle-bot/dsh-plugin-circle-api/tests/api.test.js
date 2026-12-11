@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createServer } from 'node:http'
+import { connect } from 'node:net'
+import { mkdtemp, rm, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { installApiAuth } from '../auth.js'
+import { CircleSessions } from '../sessions.js'
+
+test('API auth protects every HTTP path and WebSocket upgrade and restores listener', async t => {
+  const server = createServer((req, res) => res.end('protected'))
+  const dispose = installApiAuth(server, 'secret')
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const port = server.address().port
+  for (const path of ['/', '/mcp/circle-bot', '/circle-api/sessions/create', '/unknown']) {
+    assert.equal((await fetch(`http://127.0.0.1:${port}${path}`)).status, 401)
+    assert.equal(await (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { Authorization: 'Bearer secret' } })).text(), 'protected')
+  }
+  const response = await new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => socket.write('GET /ws HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'))
+    let body = ''
+    socket.on('data', chunk => { body += chunk })
+    socket.on('end', () => resolve(body))
+    socket.on('error', reject)
+  })
+  assert.match(response, /401 Unauthorized/)
+  dispose()
+  assert.equal((await fetch(`http://127.0.0.1:${port}`)).status, 200)
+})
+
+test('conversation workspaces use chat, isolate sources, reuse after restart and serialize creation', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'circle-dsh-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const workspaces = new Map()
+  let count = 0
+  const ctx = {
+    workspaceController: { create: async ({ path }) => {
+      let workspace = [...workspaces.values()].find(item => item.path === path)
+      if (!workspace) { workspace = { id: path, path, sessionIds: [] }; workspaces.set(path, workspace) }
+      return { workspace }
+    } },
+    workspaceRegistry: { get: id => workspaces.get(id), archivedSessionIds: [] },
+    sessionController: { create: async ({ workspaceId }) => { const sessionId = `session-${++count}`; workspaces.get(workspaceId).sessionIds.push(sessionId); return { sessionId } } }
+  }
+  const service = new CircleSessions(ctx, home)
+  const source = { appId: '123', kind: 'group', target: 'abc' }
+  const [first, second] = await Promise.all([service.create({ source, reuse: true }), service.create({ source, reuse: true })])
+  assert.equal(first.sessionId, second.sessionId)
+  assert.equal(first.path, join(home, 'chat', 'group-123-abc'))
+  assert.equal((await new CircleSessions(ctx, home).create({ source, reuse: true })).sessionId, first.sessionId)
+  assert.notEqual((await service.create({ source, reuse: false })).sessionId, first.sessionId)
+  const keyed = await service.create({ source, idempotencyKey: 'new-key' })
+  assert.equal((await service.create({ source, idempotencyKey: 'new-key' })).sessionId, keyed.sessionId)
+  assert.equal((await service.create({ source, reuse: true })).sessionId, keyed.sessionId)
+  assert.notEqual((await service.create({ source: { ...source, kind: 'private' }, reuse: true })).path, first.path)
+  assert.equal((await readdir(home)).includes('sessions'), false)
+  assert.throws(() => service.create({ source: { ...source, target: '../bad' } }))
+})
+
+test('session pagination is stable with equal timestamps and rejects malformed cursors', async () => {
+  const service = new CircleSessions({ sessionQuery: { listSessions: async () => ['a', 'b', 'c'].map(id => ({ header: { id, cwd: '/chat', createdAt: 10 } })) } }, tmpdir())
+  const page = await service.list({ limit: 2 })
+  assert.deepEqual(page.items.map(item => item.sessionId), ['c', 'b'])
+  const next = await service.list({ limit: 2, cursor: page.nextCursor })
+  assert.deepEqual(next.items.map(item => item.sessionId), ['a'])
+  assert.equal(next.nextCursor, null)
+  await assert.rejects(service.list({ cursor: 'bad' }), /Invalid/)
+})
+
+test('task completion returns only replies from the accepted request turn', async () => {
+  const events = [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'user/message', data: { source: { rpcId: 'request' } } },
+    { seq: 2, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'result' }] } } },
+    { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 4, type: 'turn/start', data: { turn: 2 } },
+    { seq: 5, type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: 'other' }] } } }
+  ]
+  const service = new CircleSessions({ sessionController: { state: async () => ({ queue: [] }) }, sessionQuery: { readSession: async () => ({ events }) } }, tmpdir())
+  const task = await service.task({ sessionId: 's', requestId: 'request' })
+  assert.equal(task.completed, true)
+  assert.deepEqual(task.messages, [{ seq: 2, text: 'result' }])
+})

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
+import { dshTools } from '../../../shared/dshTools.js'
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
 import { builtInTools, deepSeekSettings, discoverMcp, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
@@ -93,9 +95,9 @@ async function discover(entry: McpEntry) {
 
 <template>
   <SettingsPage class="mcp-page pb-20" :error="error" :loading="!entries">
-    <div v-if="entries" class="mcp-masonry">
+    <div v-if="entries" class="mcp-groups">
     <article v-for="entry in entries" :key="entry.id" class="mcp-card">
-      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-5">
+      <header class="mcp-group-header">
         <div class="min-w-0">
           <h2 class="flex flex-wrap items-center gap-2 font-semibold">{{ entry.name }} <span class="badge badge-sm badge-soft" :class="entry.enabled ? 'badge-primary' : ''">{{ entry.transport === 'builtin' ? '内置' : entry.transport }}</span><span v-if="!entry.enabled" class="badge badge-sm">已停用</span></h2>
           <p v-if="entry.url" class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ entry.url }}</p>
@@ -112,8 +114,8 @@ async function discover(entry: McpEntry) {
           <button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(entry, true)">删除</button>
         </div>
       </header>
-      <div v-if="entry.id === 'deepseek' || entry.transport === 'builtin' || entry.catalog?.length" class="divide-y divide-slate-100 px-5">
-        <div v-for="tool in (entry.id === 'deepseek' ? [{ name: 'deepseek_search', description: '网页搜索' }, { name: 'deepseek_fetch', description: '网页抓取' }, { name: 'deepseek_ocr', description: 'OCR 文字识别' }] : entry.transport === 'builtin' ? tools : entry.catalog)" :key="tool.name" class="catalog-row"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
+      <div v-if="entry.id === 'deepseek' || entry.transport === 'builtin' || entry.catalog?.length" class="mcp-group-tools">
+        <div v-for="tool in (entry.id === 'dsh' ? dshTools : entry.id === 'deepseek' ? deepSeekToolDescriptions : entry.transport === 'builtin' ? tools : entry.catalog)" :key="tool.name" class="mcp-tool"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
       </div>
       <p v-else class="p-5 text-sm text-base-content/70">{{ entry.catalog ? '该服务未提供工具。' : '点击「发现工具」查看该服务的工具列表。' }}</p>
     </article>
@@ -150,8 +152,17 @@ async function discover(entry: McpEntry) {
 
 <style scoped>
 .mcp-page :deep(.page-stack) { gap: 16px; }
-.mcp-masonry { columns: 1; column-gap: 16px; }
-.mcp-card { break-inside: avoid; margin: 0 0 16px; overflow: hidden; border: 1px solid #e8e8e4; border-radius: 12px; background: #fff; color: #20211f; }
-@media (min-width: 720px) { .mcp-masonry { columns: 2; } }
-@media (min-width: 1120px) { .mcp-masonry { columns: 3; } }
+.mcp-groups { display: grid; gap: 16px; }
+.mcp-card { display: grid; grid-template-columns: 160px minmax(0, 1fr); min-width: 0; overflow: hidden; border: 1px solid var(--color-base-300); border-radius: 12px; background: var(--color-base-100); }
+.mcp-group-header { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 24px 20px; border-right: 1px solid var(--color-base-300); }
+.mcp-group-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; padding: 8px 24px; }
+.mcp-tool { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 0; }
+.mcp-tool code { font-weight: 600; }
+.mcp-tool span { line-height: 1.65; }
+@media (max-width: 1100px) { .mcp-group-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .mcp-card { grid-template-columns: minmax(0, 1fr); }
+  .mcp-group-header { flex-direction: row; align-items: center; justify-content: space-between; padding: 16px 20px; border-right: 0; border-bottom: 1px solid var(--color-base-300); }
+  .mcp-group-tools { grid-template-columns: minmax(0, 1fr); padding: 0 20px; }
+}
 </style>

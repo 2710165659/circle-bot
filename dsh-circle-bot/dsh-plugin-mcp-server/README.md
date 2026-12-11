@@ -1,61 +1,27 @@
-# DSH 会话 MCP 插件
+# DSH MCP
 
-将一个已存在的 DSH 会话暴露为五个 MCP 工具，使用宿主现有 Web 监听器提供无状态 Streamable HTTP 服务，默认地址为 `/mcp/circle-bot`。
+通过无状态 Streamable HTTP 暴露七个 DSH 工具，默认端点 `/mcp/circle-bot`。需先启用 `@local/dsh-plugin-circle-api`，安装和鉴权配置见 [Circle API](../dsh-plugin-circle-api/README.md)。所有请求使用相同 Bearer API 令牌。
 
-## 安装
-
-在插件目录执行 `npm ci`，可执行 `npm test` 验证。插件使用 DSH 宿主的 `sessionController`、`sessionQuery`、`webServer` 服务。
-
-以本仓库的档案为例，将档案放入 `$DSH_HOME/profiles/cicle-bot-profile` 后，在该档案目录执行以下命令，把路径替换为本仓库实际插件路径：
-
-```powershell
-npm install 'E:/MyCodes/circle-bot/dsh-circle-bot/dsh-plugin-mcp-server'
-```
-
-在档案 `package.json` 的 `dsh.profile.bundles` 数组末尾添加 `@local/dsh-plugin-mcp-server`。安装依赖本身不会启用 bundle。插件的 `cordis.patch.yml` 会插入 `dsh-plugin-mcp-server` 配置行；通过插件设置或档案自己的 patch 覆盖其配置：
-
-```yaml
-- id: dsh-plugin-mcp-server
-  config:
-    sessionId: session-实际会话ID
-    path: /mcp/circle-bot
-    token: 自行设置的令牌
-```
-
-重新启动该档案，客户端连接 `http://127.0.0.1:47999/mcp/circle-bot`，请求头配置 `Authorization: Bearer 自行设置的令牌`。端口取宿主实际端口。
-
-插件不自动创建会话、不修改正在运行的档案；`sessionId` 必须指向已有会话。当前仓库中的档案仍保留原有 bundle 配置，安装与启用按以上步骤完成。
-
-## 配置
-
-| 字段 | 默认值 | 作用 |
+| 工具 | 参数 | 返回及行为 |
 | --- | --- | --- |
-| `sessionId` | 空 | 目标会话 ID；未配置时工具返回错误 |
-| `path` | `/mcp/circle-bot` | 宿主 Web 服务上的绝对路径，不含查询参数 |
-| `token` | 空 | 非空时校验 Bearer 令牌；空值表示无需认证 |
+| `dsh_new_session` | `idempotencyKey`, `source?`, `agentPreset?`, `prompt?` | 创建会话，返回 sessionId、workspaceId、path；带 prompt 时异步投递并附上 requestId 和投递状态。相同来源与键重试复用会话 |
+| `dsh_list_sessions` | `limit?=20`, `cursor?`, `workspaceId?` | 分页返回 `{items,nextCursor}`，limit 为 1–100 |
+| `dsh_send` | `sessionId?`, `prompt`, `idempotencyKey`, `mode?=queue`, `images?` | 立即返回 `{sessionId,accepted,requestId,turnId,queuePosition,asOfSeq}`，不等待模型 |
+| `dsh_status` | `sessionId?`, `waitMs?=0` | 执行状态、当前 turn/step、事件序号、队列长度、上次结束原因及待审批状态 |
+| `dsh_history` | `sessionId?`, `sinceSeq?=-1`, `role?=all`, `includeToolCalls?=false`, `maxCharsPerMessage?=20000` | `{messages,nextSeq,hasMore,truncated}`，持久化消息增量读取 |
+| `dsh_interrupt` | `sessionId?`, `clearQueue?=false`, `waitMs?=0` | 清理快照中的队列项并请求中断当前运行，返回 `{cancelled,removed}` |
+| `dsh_send_batch` | `sessionId?`, `prompts`, `idempotencyKey` | 按顺序投递 1–100 条队列任务，每项返回 requestId |
 
-## 工具
+`source` 为 `{appId,kind:group|private,target}`。Circle Bot 从实际消息来源自动注入，独立 MCP 客户端新建时需要显式提供。Circle Bot 在其他工具省略 sessionId 时自动创建/复用当前来源会话并填入 ID。插件 config.sessionId 仅作为直接客户端的可选默认值。
 
-| 工具 | 参数 | 行为 |
-| --- | --- | --- |
-| `dsh_send` | `prompt`, `idempotencyKey`, `mode`, `images?` | 立即返回投递确认 `{ accepted, requestId, turnId, queuePosition, asOfSeq }`，不等待模型完成。`mode` 为 `queue` 或 `steer` |
-| `dsh_status` | `waitMs?` | 返回 `{ running, turn, lastEventSeq, inbox, lastTurn, pendingApprovals }`；等待直到会话空闲、需要输入或超时，不返回回复正文 |
-| `dsh_history` | `sinceSeq`, `role`, `includeToolCalls`, `maxCharsPerMessage` | 唯一的回复读取入口，返回 `{ messages, nextSeq, hasMore, truncated }` |
-| `dsh_interrupt` | `clearQueue`, `waitMs` | 先删除快照中的待处理输入，再请求取消当前运行，返回 `{ cancelled, removed }`；可等待空闲或需要输入 |
-| `dsh_send_batch` | `prompts`, `idempotencyKey` | 按顺序投递 1–100 条队列任务，返回每条的 `{ requestId }` |
+`images` 为 `{mediaType,data,name?}[]`，data 使用标准 base64，不含 data URL 前缀。支持 PNG、JPEG、WebP、GIF。
 
-`images` 为 `{ mediaType, data, name? }[]`，`data` 为不带 data URL 前缀的标准 base64，支持 PNG、JPEG、WebP、GIF。
+发送仅确认接收，不代表完成。turnId 在用户消息已进入 turn 时返回，否则为 null。队列位置为 1 起始，0 表示已不在队列中。mode 可为 queue 或 steer。幂等键仅用于重试相同参数；批量重试保持完整数组及顺序，错误正文中的 accepted 和 failedIndex 标识部分成功。
 
-`accepted` 仅表示投递已接收；`turnId` 在对应用户消息已进入 turn 时返回所属 turn，否则为 `null`。`queuePosition` 为快照中的 1 起始位置，0 表示该请求已不在待处理队列中。快照可能在接收后继续变化。
+waitMs 范围 0–300000，等待至空闲、需要输入或超时。取消确认不保证执行已停止，可再查询状态。
 
-`waitMs` 为 0–300000 的整数，0 表示不等待；`dsh_status` 默认为 0。取消确认不保证执行已经停止，调用后可通过 `dsh_status` 确认。清队列时已被执行器取走的项不计入 `removed`；操作期间新加入的项不在本次清理范围内。上游错误和等待取消会作为 MCP 工具错误返回。
+历史从 sinceSeq=-1 开始，用 nextSeq 继续。每页最多 100 条消息、200000 个正文字符。hasMore 为 true 时继续拉取。过滤掉的事件仍推进游标；单条截断的尾部不会在下一页恢复。role 支持 user、assistant、tool、all；不输出 reasoning，关闭工具调用会同时过滤助手内嵌调用块。历史来自持久化日志，不代表当前模型上下文轨迹。每次仍加载完整日志。
 
-`dsh_history` 从 `sinceSeq: -1` 开始，之后将 `nextSeq` 作为下一次游标。`role` 为 `user`、`assistant`、`tool` 或 `all`。每页最多 100 条非空消息、200000 个正文字符；`hasMore` 为 true 时立即继续拉取。过滤掉的事件仍推进游标。`maxCharsPerMessage` 为 1–100000 的整数，超出部分截断并置 `truncated: true`，该消息尾部不会在下一页补发。关闭 `includeToolCalls` 会同时隐藏工具事件与助手消息内的工具调用块；不输出 reasoning 块。
+Circle Bot 会持久跟踪 send/batch/new_session 的请求，完成后把状态和结果自动推给原聊天模型，无需模型反复轮询。独立 MCP 客户端仍通过 status/history 查询。
 
-历史来源是完整持久化事件日志，不是会话当前模型上下文的轨迹列表。每次读取仍会加载完整日志，分页限制控制返回体大小。
-
-单条与批量投递使用不同的确定性请求 ID 空间，幂等去重由 DSH 持久化的请求回执负责。同一个键仅用于重试完全相同的请求；批量重试时保持整个数组内容和顺序一致。批量不是事务，部分失败的 MCP 错误正文包含 `accepted` 和 `failedIndex`，可用原始参数重试。
-
-## 验证范围
-
-测试覆盖五个工具、参数校验、增量分页、批量重试、中断时序和等待错误，以及真实 MCP SDK 客户端经本地 HTTP 完成初始化、列出工具、认证与调用。DSH 事件结构和服务调用已对照本机安装包源码核对；尚未将插件加载到实际运行的 DSH 档案并执行模型任务。
+模块分为 tools.js 参数定义、session.js 调用逻辑、history.js 历史投影、http.js 协议入口。运行 `npm ci` 和 `npm test`；测试包括 MCP SDK 真实 HTTP 客户端。

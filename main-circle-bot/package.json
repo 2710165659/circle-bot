@@ -9,7 +9,7 @@
     "test": "tsx --test tests/*.test.ts",
     "build": "tsc && vue-tsc -p tsconfig.web.json && vite build",
     "dev": "vite",
-    "serve": "node --env-file-if-exists=.env dist/server/index.js"
+    "serve": "node dist/server/index.js"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

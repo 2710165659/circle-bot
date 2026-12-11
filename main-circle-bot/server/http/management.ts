@@ -1,3 +1,5 @@
+import { dshTools } from '../../shared/dshTools.js'
+import type { DshWebProxy } from './DshWebProxy.js'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { imageUrl } from '../../shared/imageUrl.js'
@@ -24,6 +26,7 @@ import type { ManagementAuth } from './ManagementAuth.js'
 import type { LiveUpdates } from './LiveUpdates.js'
 
 interface Dependencies {
+  dshWeb: DshWebProxy
   assets: Awaited<ReturnType<typeof loadWebAssets>>
   auth: ManagementAuth
   aiConfig: AIConfig
@@ -38,7 +41,7 @@ interface Dependencies {
   updates: LiveUpdates
 }
 
-export function createManagementServer({ assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates }: Dependencies) {
+export function createManagementServer({ dshWeb, assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates }: Dependencies) {
   let mutation: Promise<unknown> = Promise.resolve()
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -79,6 +82,10 @@ export function createManagementServer({ assets, auth, aiConfig, botRuntimeConfi
     }
     if (!session) return json(response, 401, { error: '请先登录。' })
     if (session?.mustChange && url.pathname.startsWith('/api/') && !['/api/auth', '/api/password', '/api/logout'].includes(url.pathname)) return json(response, 403, { error: '请先修改初始密码。' })
+    if (request.method === 'POST' && url.pathname === '/api/dsh/launch') {
+      try { return json(response, 200, { url: dshWeb.launch(token!, new URL(`http://${host}`).hostname) }) }
+      catch (error) { return json(response, 503, { error: error instanceof Error ? error.message : 'DSH 网页暂时不可用。' }) }
+    }
     const asset = assets.get(url.pathname)
     if (request.method === 'GET') {
       if (url.pathname === '/api/avatar') {
@@ -120,6 +127,7 @@ export function createManagementServer({ assets, auth, aiConfig, botRuntimeConfi
       if (url.pathname === '/api/bot-config') return json(response, 200, {
         entries: botRuntimeConfig.entries, models: aiConfig.publicSettings(), error: groupAgent.error,
         tools: [
+          ...dshTools.map(tool => ({ id: mcpToolKey('dsh', tool.name), name: tool.name, description: tool.description })),
           ...qqTools.map(tool => ({ id: mcpToolKey('qq', tool.name), name: tool.name, description: tool.description })),
           ...(await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools.map(tool => ({ id: mcpToolKey('deepseek', tool.name), name: tool.name, description: tool.description })) : [],
           ...mcpConfig.entries.filter(entry => entry.transport !== 'builtin').flatMap(entry => (entry.catalog ?? []).map(tool => ({ id: mcpToolKey(entry.id, tool.name), name: tool.name, description: `${entry.name} · ${tool.description ?? tool.name}` }))),

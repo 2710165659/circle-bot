@@ -1,3 +1,4 @@
+import { dataDirectory } from '../config/paths.js'
 import { open, readFile, readdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -14,7 +15,7 @@ const metadataSchema = z.object({ id: idSchema, name: nameSchema, filename: file
 type Skill = z.infer<typeof metadataSchema>
 
 export class SkillLibrary {
-  readonly directory = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'skill-uploads')
+  readonly directory = resolve(dataDirectory, 'skill-uploads')
 
   private path(id: string) { return resolve(this.directory, `${idSchema.parse(id)}.skill`) }
 

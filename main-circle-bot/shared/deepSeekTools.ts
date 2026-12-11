@@ -1,0 +1,5 @@
+export const deepSeekToolDescriptions = [
+  { name: 'deepseek_search', description: 'Search the web for relevant sources using DeepSeek. Supports site:, -site: and quoted phrases. Returns structured search results; request page content with need_content when useful. Use deepseek_fetch to inspect a specific result. Results are internal; use QQ delivery tools to share findings with the user.' },
+  { name: 'deepseek_fetch', description: 'Retrieve the main content of a specific webpage using DeepSeek. Provide a full HTTP or HTTPS URL, such as a source found by deepseek_search. Use the retrieved content to answer with relevant source links. This reads a page and does not send a message to the user.' },
+  { name: 'deepseek_ocr', description: 'Extract text from a PDF, Office document or image using DeepSeek OCR. Accepts a directly downloadable HTTPS URL or a base64 data URL, up to 50 MB. Use text_recognition for text extraction or rich_layout_recognition when document layout matters. Local file paths are not supported. Results are internal; use QQ delivery tools to send the user a summary or extracted content.' },
+] as const

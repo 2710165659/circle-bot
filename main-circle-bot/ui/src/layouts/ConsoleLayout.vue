@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import { errorText, request } from '../api/request.js'
+import dshIcon from '../assets/dsh/favicon.svg'
+import dshDarkIcon from '../assets/dsh/favicon-dark.svg'
 import NavIcon from '../components/NavIcon.vue'
 import { labels, navigation, sectionTitle } from '../router/navigation.js'
 import type { Page } from '../router/navigation.js'
@@ -6,6 +10,21 @@ import type { Page } from '../router/navigation.js'
 defineProps<{ page: Page; account?: string; avatar?: string; authenticated?: boolean }>()
 const drawer = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ logout: []; changePassword: [] }>()
+const openingDsh = ref(false)
+const dshError = ref('')
+async function openDsh() {
+  if (openingDsh.value) return
+  const opened = window.open('about:blank', '_blank')
+  if (!opened) { dshError.value = '请允许浏览器打开新窗口后重试。'; return }
+  opened.opener = null
+  openingDsh.value = true
+  dshError.value = ''
+  try {
+    const result = await request<{ url: string }>('/api/dsh/launch', {})
+    opened.location.replace(result.url)
+  } catch (error) { opened.close(); dshError.value = errorText(error) }
+  finally { openingDsh.value = false }
+}
 </script>
 
 <template>
@@ -16,15 +35,25 @@ const emit = defineEmits<{ logout: []; changePassword: [] }>()
       <header class="navbar min-h-16 shrink-0 gap-3 border-b border-base-300 bg-base-100 px-4 sm:px-7">
         <button type="button" class="btn btn-square btn-ghost btn-sm lg:hidden" aria-label="打开导航" aria-controls="sidebar" :aria-expanded="drawer" @click="drawer = !drawer"><NavIcon name="menu" /></button>
         <div class="breadcrumbs min-w-0 text-sm"><ul><li class="text-base-content/65">{{ sectionTitle(page) ?? '管理台' }}</li><li><h1 class="font-semibold">{{ labels[page] }}</h1></li></ul></div>
-        <div v-if="authenticated" class="dropdown dropdown-end ml-auto">
-          <button type="button" class="btn btn-ghost btn-circle" aria-label="账户菜单">
-            <div v-if="avatar" class="avatar"><div class="w-8 rounded-full"><img :src="avatar" alt=""></div></div>
-            <span v-else class="avatar placeholder"><span class="w-8 rounded-full bg-base-300">A</span></span>
-          </button>
-          <ul class="menu dropdown-content z-30 mt-3 w-44 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
-            <li><button type="button" @click="emit('changePassword')">修改密码</button></li>
-            <li><button type="button" @click="emit('logout')">退出登录</button></li>
-          </ul>
+        <div v-if="authenticated" class="ml-auto flex shrink-0 items-center gap-2">
+          <div class="relative">
+            <button type="button" class="btn btn-ghost btn-circle" aria-label="打开 DSH" title="打开 DSH" :disabled="openingDsh" :aria-describedby="dshError ? 'dsh-launch-error' : undefined" @click="openDsh">
+              <span v-if="openingDsh" class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+              <picture v-else><source :srcset="dshDarkIcon" media="(prefers-color-scheme: dark)"><img :src="dshIcon" alt="" class="size-6"></picture>
+            </button>
+            <p v-if="dshError" id="dsh-launch-error" role="alert" class="absolute right-0 top-full z-30 mt-2 w-64 rounded-box border border-error/25 bg-base-100 p-3 text-sm text-error shadow-lg">{{ dshError }}</p>
+          </div>
+          <span aria-hidden="true" class="h-5 border-l border-base-300"></span>
+          <div class="dropdown dropdown-end">
+            <button type="button" class="btn btn-ghost btn-circle" aria-label="账户菜单">
+              <div v-if="avatar" class="avatar"><div class="w-8 rounded-full"><img :src="avatar" alt=""></div></div>
+              <span v-else class="avatar placeholder"><span class="w-8 rounded-full bg-base-300">A</span></span>
+            </button>
+            <ul class="menu dropdown-content z-30 mt-3 w-44 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+              <li><button type="button" @click="emit('changePassword')">修改密码</button></li>
+              <li><button type="button" @click="emit('logout')">退出登录</button></li>
+            </ul>
+          </div>
         </div>
       </header>
       <main id="main-content" class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7" :class="page === 'messages' ? 'overflow-hidden' : 'overflow-auto'" tabindex="-1">

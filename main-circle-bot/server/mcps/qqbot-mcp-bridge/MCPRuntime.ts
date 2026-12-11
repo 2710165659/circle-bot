@@ -1,3 +1,5 @@
+import { dshConnection } from '../../dsh/connection.js'
+import type { DshIntegration } from '../../dsh/DshIntegration.js'
 import { createHash } from 'node:crypto'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -17,6 +19,11 @@ import { callDeepSeek, deepSeekTools } from '../ds-api-mcp/tools.js'
 
 export async function connectRemote(entry: MCPEntry) {
   const client = new Client({ name: 'circle-bot', version: '1.0.0' })
+  if (entry.id === 'dsh' && entry.transport === 'builtin') {
+    const connection = dshConnection([])
+    if (!connection) throw new Error('Configure DSH_PORT and CIRCLE_DSH_API_TOKEN.')
+    entry = { ...entry, transport: 'stream_http', url: new URL('/mcp/circle-bot', connection.base).href, headers: connection.headers }
+  }
   const requestInit = { headers: entry.headers }
   const url = new URL(entry.url!)
   const transport = entry.transport === 'sse'
@@ -59,11 +66,11 @@ function addResultTime(text: string) {
 export class MCPRuntime {
   private readonly clients = new Map<string, { fingerprint: string; client: Client; server?: Server }>()
   error: string | null = null
-  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }) {}
+  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration) {}
 
   async tools(signal: AbortSignal): Promise<AgentTool[]> {
     const entries = structuredClone(this.entries).filter(entry => entry.transport === 'builtin'
-      ? ['qq', 'deepseek'].includes(entry.id)
+      ? ['qq', 'deepseek'].includes(entry.id) || entry.id === 'dsh' && !!entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))
       : entry.enabled && (this.allowed(mcpToolKey(entry.id)) || entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))))
     const tools: AgentTool[] = []
     this.error = null
@@ -95,7 +102,7 @@ export class MCPRuntime {
         if (!connected) {
           let server: Server | undefined
           let client: Client
-          if (entry.transport === 'builtin') {
+          if (entry.transport === 'builtin' && entry.id !== 'dsh') {
             server = new Server({ name: 'qq', version: '1.0.0' }, { capabilities: { tools: {} } })
             const definitions = this.bridge.definitions()
             server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: definitions.map(tool => ({ name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.schema) as Tool['inputSchema'] })) }))
@@ -131,7 +138,21 @@ export class MCPRuntime {
             executionMode: 'sequential',
             execute: async (_id, args, callSignal) => {
               signal.throwIfAborted()
-              const result = await client.callTool({ name: tool.name, arguments: args as Record<string, unknown> }, undefined, { signal: callSignal ?? signal, timeout: 120_000 })
+              const input = this.dsh && (entry.id === 'dsh' || entry.transport !== 'builtin') ? await this.dsh.prepare(entry, tool.name, args as Record<string, unknown>, this.bridge.permission.scope) : args as Record<string, unknown>
+              const result = await client.callTool({ name: tool.name, arguments: input }, undefined, { signal: callSignal ?? signal, timeout: 120_000 })
+              signal.throwIfAborted()
+              callSignal?.throwIfAborted()
+              if (this.dsh && ['dsh_send', 'dsh_send_batch', 'dsh_new_session'].includes(tool.name)) {
+                const text = (result.content as { type: string; text?: string }[]).find(block => block.type === 'text')?.text
+                if (text) {
+                  let value
+                  try { value = JSON.parse(text) } catch { value = {} }
+                  const sessionId = value.sessionId ?? input.sessionId
+                  for (const item of result.isError ? value.accepted ?? [] : Array.isArray(value) ? value : [value]) {
+                    if (sessionId && item.requestId) this.dsh.track(entry, this.bridge.permission.scope, String(sessionId), item.requestId)
+                  }
+                }
+              }
               const content: (TextContent | ImageContent)[] = []
               for (const block of Array.isArray(result.content) ? result.content : []) {
                 if (block.type === 'text') content.push({ type: 'text', text: addResultTime(block.text) })

@@ -39,3 +39,9 @@ dsh --profile cicle-bot-profile --port 47999
 
 注意要用 Desktop 安装自带的那份 `dsh`（应用目录下 `resources/runtime/cli/bin` 里的），
 PATH 里的 npm 版是旧版本，会用旧模板初始化档案。
+
+## Circle Bot API 与 MCP
+
+档案已包含 `@local/dsh-plugin-circle-api` 和 `@local/dsh-plugin-mcp-server`。从仓库根目录使用 `start.ps1` 安装本地插件并启动；启动前设置 `CIRCLE_DSH_API_TOKEN`。所有 HTTP 与 WebSocket 接口要求 Bearer 请求头。
+
+群聊与私聊工作区位于 `$DSH_HOME/chat/<kind>-<appId>-<target>`；DSH 原有 `sessions` 存储目录保留给宿主使用。管理端和插件配置见 [Circle API 说明](../dsh-plugin-circle-api/README.md)。

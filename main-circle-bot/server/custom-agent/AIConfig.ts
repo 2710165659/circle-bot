@@ -1,3 +1,4 @@
+import { dataDirectory } from '../config/paths.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -23,7 +24,7 @@ export interface AISettings {
 
 export class AIConfig {
   entries: AISettings[] = []
-  readonly file = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config', 'ai.json')
+  readonly file = resolve(dataDirectory, 'config', 'ai.json')
 
   async load() {
     try {

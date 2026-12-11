@@ -1,3 +1,4 @@
+import { dataDirectory } from '../config/paths.js'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { rm } from 'node:fs/promises'
@@ -27,7 +28,7 @@ const schema = z.object({
     id, name: z.string().trim().min(1).max(100), enabled: z.boolean(), builtin: z.boolean(),
     kind: z.enum(['group', 'private', 'custom']), groups: z.array(z.string()), people: z.array(z.string()),
     prompt: z.string().max(32000), modelId: id.nullable(), tools: z.array(z.string()),
-    commands: z.array(z.enum(['new', 'compact'])),
+    commands: z.array(z.enum(['new', 'compact', 'stop'])),
     trigger: triggerSchema.default(defaultMessageTrigger),
   })),
 })
@@ -35,7 +36,11 @@ const schema = z.object({
 export type BotEntry = z.infer<typeof schema>['entries'][number]
 
 export class BotConfig {
-  readonly file = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config', 'bots.json')
+  readonly file: string
+
+  constructor(private readonly directory = dataDirectory) {
+    this.file = resolve(directory, 'config', 'bots.json')
+  }
   entries: BotEntry[] = []
 
   async load(aiConfig: AIConfig, mcpConfig: MCPConfig) {
@@ -46,7 +51,7 @@ export class BotConfig {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     const modelId = aiConfig.entries[0]?.id ?? null
     const tools = [...qqTools.map(tool => mcpToolKey('qq', tool.name)), mcpToolKey('qq', historyImageToolName)]
-    const file = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config', 'conversations.json')
+    const file = resolve(this.directory, 'config', 'conversations.json')
     let legacy: Record<string, any> = {}
     let groups: Array<{ id: string; name: string; groups: string[]; people: string[] }> = []
     try {
@@ -55,7 +60,7 @@ export class BotConfig {
     } catch {}
     const promptFor = (id: string) => legacy.prompts?.[id] ?? (id === 'group' ? defaultPrompts.group : legacy.prompts?.private ?? defaultPrompts.private)
     const toolsFor = (id: string) => [...new Set(tools.filter(key => (legacy.tools?.[key] ?? ['group', 'private']).includes(id)).map(key => key === 'mcp:qq/qq_history_images' ? mcpToolKey('qq', historyImageToolName) : key))]
-    const commandsFor = (id: string) => (['new', 'compact'] as const).filter(command => (legacy.commands?.[command] ?? ['group', 'private']).includes(id))
+    const commandsFor = (id: string) => (['new', 'compact', 'stop'] as const).filter(command => (legacy.commands?.[command] ?? ['group', 'private']).includes(id))
     const fallback = (kind: 'group' | 'private') => {
       const previous = groups.find(group => group.id === kind)
       return { id: kind, name: kind === 'group' ? '兜底群聊' : '兜底私聊', enabled: true, builtin: true, kind, groups: [], people: [], prompt: promptFor(kind), modelId, tools: toolsFor(kind), commands: commandsFor(kind), trigger: defaultMessageTrigger() }
@@ -110,5 +115,5 @@ export class BotConfig {
     return entry ? [entry.id] : []
   }
 
-  commandEnabled(command: 'new' | 'compact', entry: BotEntry | undefined) { return !!entry?.commands.includes(command) }
+  commandEnabled(command: 'new' | 'compact' | 'stop', entry: BotEntry | undefined) { return !!entry?.commands.includes(command) }
 }

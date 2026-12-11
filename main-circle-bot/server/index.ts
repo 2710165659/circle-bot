@@ -1,3 +1,6 @@
+import './config/paths.js'
+import { DshWebProxy } from './http/DshWebProxy.js'
+import { DshIntegration } from './dsh/DshIntegration.js'
 import type { EventMode } from '../shared/ManagementStatus.js'
 import { AIConfig } from './custom-agent/AIConfig.js'
 import { BotConfig as BotRuntimeConfig } from './custom-agent/BotConfig.js'
@@ -40,8 +43,13 @@ const groupAgent = new GroupAgent(scope => updates.publish(scope, 'trajectory'))
 const botConfig = new BotConfig()
 await botConfig.load()
 const directory = new ConversationDirectory(store.db)
-const bot = createBot({ accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, store, updates, mode: mode as EventMode })
-const server = createManagementServer({ assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
+const dsh = new DshIntegration(store.db, mcpConfig)
+const bot = createBot({ dsh, accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, store, updates, mode: mode as EventMode })
+const dshWeb = new DshWebProxy(auth, mcpConfig)
+const dshWebPort = Number(process.env.CIRCLE_DSH_WEB_PORT ?? 0)
+if (!Number.isInteger(dshWebPort) || dshWebPort < 0 || dshWebPort > 65535) throw new Error('Invalid CIRCLE_DSH_WEB_PORT')
+await dshWeb.listen(dshWebPort)
+const server = createManagementServer({ dshWeb, assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
 
 server.listen(port, '127.0.0.1', () => {
   bot.startEvents()
@@ -49,6 +57,7 @@ server.listen(port, '127.0.0.1', () => {
 })
 
 function stop() {
+  void dshWeb.close()
   bot.stop()
   server.close()
 }

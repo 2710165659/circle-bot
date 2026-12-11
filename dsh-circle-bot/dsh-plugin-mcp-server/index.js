@@ -2,7 +2,7 @@ import z from '@deepseek-ai/schemastery'
 import { createSessionTools } from './session.js'
 import { createMcpHandler } from './http.js'
 
-export const inject = ['sessionController', 'sessionQuery', 'webServer']
+export const inject = ['sessionController', 'sessionQuery', 'webServer', 'circleSessions']
 
 export const Config = z.object({
   sessionId: z.string().default(''),
@@ -13,7 +13,7 @@ export const Config = z.object({
 export function apply(ctx, config = {}) {
   const path = config.path ?? '/mcp/circle-bot'
   if (!path.startsWith('/') || path.startsWith('//') || /[?#\s]/.test(path)) throw new Error('MCP path must be an absolute URL pathname.')
-  const callTool = createSessionTools(ctx.sessionController, ctx.sessionQuery, config.sessionId ?? '')
+  const callTool = createSessionTools(ctx.sessionController, ctx.sessionQuery, config.sessionId ?? '', ctx.circleSessions)
   const handler = createMcpHandler(callTool, config.token ?? '')
   ctx.effect(() => {
     const disposeRoute = ctx.webServer.register({ kind: 'exact', path, handler })

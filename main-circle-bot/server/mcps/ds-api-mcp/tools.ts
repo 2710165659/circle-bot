@@ -1,24 +1,25 @@
+import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
 import { z } from 'zod'
 import { basename } from 'node:path'
 
 const searchSchema = z.strictObject({
-  query: z.string().trim().min(1).max(128).describe('搜索词，支持 site:、-site: 和引号语法'),
-  count: z.number().int().min(1).max(50).optional().describe('结果数量，默认 10'),
-  ori_question: z.string().trim().min(1).max(128).nullable().optional().describe('触发搜索的用户原始问题'),
-  localization: z.string().optional().describe('优先返回本地化结果的 IP 地址'),
-  need_content: z.boolean().optional().describe('是否返回网页正文'),
+  query: z.string().trim().min(1).max(128).describe('Search query, up to 128 characters. Supports site:, -site: and quoted exact phrases.'),
+  count: z.number().int().min(1).max(50).optional().describe('Maximum number of search results, from 1 to 50; defaults to 10.'),
+  ori_question: z.string().trim().min(1).max(128).nullable().optional().describe('Original user question that motivated this search, up to 128 characters. Optional; omit when unavailable.'),
+  localization: z.string().optional().describe('Optional IP address used to prioritize geographically relevant results.'),
+  need_content: z.boolean().optional().describe('When true, request webpage content in addition to search results.'),
 })
 
-const fetchSchema = z.strictObject({ url: z.string().url().describe('要抓取的网页 URL') })
+const fetchSchema = z.strictObject({ url: z.string().url().describe('Full HTTP or HTTPS URL of the webpage to retrieve.') })
 const ocrSchema = z.strictObject({
-  file: z.string().min(1).describe('待识别文件的 HTTP(S) URL 或 base64 data URL'),
-  purpose: z.enum(['text_recognition', 'rich_layout_recognition']).default('text_recognition').describe('识别模式，默认 text_recognition'),
+  file: z.string().min(1).describe('Direct HTTPS download URL or base64 data URL of the document/image, up to 50 MB. HTTPS redirects and local paths are not supported. QQ group attachment URLs may be resolved by the bridge.'),
+  purpose: z.enum(['text_recognition', 'rich_layout_recognition']).default('text_recognition').describe('OCR mode: text_recognition for text extraction; rich_layout_recognition to preserve richer layout information. Defaults to text_recognition.'),
 })
 
 export const deepSeekTools = [
-  { name: 'deepseek_search', description: '使用 DeepSeek 搜索网页并返回结构化结果。', schema: searchSchema, endpoint: '/tools/search' },
-  { name: 'deepseek_fetch', description: '使用 DeepSeek 抓取网页正文。', schema: fetchSchema, endpoint: '/tools/fetch' },
-  { name: 'deepseek_ocr', description: '使用 DeepSeek OCR 识别 PDF、Office 文档或图片中的文字。', schema: ocrSchema, endpoint: '/tools/ocr' },
+  { name: 'deepseek_search', description: deepSeekToolDescriptions[0].description, schema: searchSchema, endpoint: '/tools/search' },
+  { name: 'deepseek_fetch', description: deepSeekToolDescriptions[1].description, schema: fetchSchema, endpoint: '/tools/fetch' },
+  { name: 'deepseek_ocr', description: deepSeekToolDescriptions[2].description, schema: ocrSchema, endpoint: '/tools/ocr' },
 ] as const
 
 export type DeepSeekToolName = typeof deepSeekTools[number]['name']

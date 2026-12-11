@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createServer } from 'node:http'
+import { GroupAgent, generateReply } from '../server/custom-agent/GroupAgent.js'
+import type { AISettings } from '../server/custom-agent/AIConfig.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('full model loop handles interruption while tool is unresolved, then requests with tool result', { timeout: 15000 }, async t => {
+  const toolStarted = gate(), toolDone = gate(), interruptionRequested = gate()
+  const requests: any[] = []
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    requests.push(body)
+    const first = requests.length === 1
+    if (!first && body.messages.some((message: any) => message.content?.includes?.('interruption'))) interruptionRequested.resolve()
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'slow-call', type: 'function', function: { name: 'slow_tool', arguments: '{}' } }] } : { role: 'assistant', content: 'finished' }
+    res.write(`data: ${JSON.stringify({ id: 'response', object: 'chat.completion.chunk', created: 1, model: 'test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ id: 'response', object: 'chat.completion.chunk', created: 1, model: 'test-model', choices: [{ index: 0, delta: {}, finish_reason: first ? 'tool_calls' : 'stop' }] })}\n\n`)
+    res.end('data: [DONE]\n\n')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { toolDone.resolve(); server.closeAllConnections(); server.close() })
+  const settings: AISettings = { id: 'test', protocol: 'openai-completions', baseUrl: `http://127.0.0.1:${(server.address() as any).port}/v1`, model: 'test-model', name: 'test', apiKey: 'test', maxTokens: 1000, maxContext: 10000, reasoning: 'off', timeoutSeconds: 10, parameters: {} }
+  const tools: AgentTool[] = [{ name: 'slow_tool', label: 'slow', description: 'slow tool', parameters: { type: 'object', properties: {} }, execute: async () => { toolStarted.resolve(); await toolDone.promise; return { content: [{ type: 'text', text: 'slow-result' }], details: undefined } } }]
+  const agent = new GroupAgent()
+  const scope = { appId: 'app', kind: 'private' as const, target: 'user' }
+  const run = (text: string) => agent.enqueue(scope, { text }, async (history, signal, count, control) => { await generateReply(settings, history, signal, async () => tools, '', undefined, count, control); return [] })
+  const original = run('original')
+  await toolStarted.promise
+  const interruption = run('interruption: 用户插话，应当优先回复用户')
+  await interruptionRequested.promise
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].messages.some((message: any) => message.role === 'tool'), false)
+  toolDone.resolve()
+  await Promise.all([original, interruption])
+  assert.equal(requests.length, 3)
+  assert.ok(requests[2].messages.some((message: any) => message.role === 'tool' && message.content.includes('slow-result')))
+  assert.ok(requests[2].messages.some((message: any) => typeof message.content === 'string' && message.content.includes('interruption')))
+  assert.equal(agent.error, null)
+})

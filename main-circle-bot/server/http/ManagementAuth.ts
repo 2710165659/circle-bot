@@ -1,3 +1,4 @@
+import { dataDirectory } from '../config/paths.js'
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -7,7 +8,7 @@ const scrypt = promisify(scryptCallback)
 const lifetime = 8 * 60 * 60 * 1000
 
 export class ManagementAuth {
-  readonly file = resolve(process.env.CIRCLE_DATA_DIR ?? './data', 'config', 'management-auth.json')
+  readonly file = resolve(dataDirectory, 'config', 'management-auth.json')
   private passwordHash = ''
   private mustChange = true
   private readonly sessions = new Map<string, number>()

@@ -57,24 +57,22 @@ test('识别消息任意位置的机器人提及与 QQ @ 事件', () => {
 
 test('BOT 配置保存、重新加载和服务端正则校验', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'circle-trigger-config-'))
-  const previous = process.env.CIRCLE_DATA_DIR
-  process.env.CIRCLE_DATA_DIR = directory
   try {
-    const config = new BotConfig()
+    const config = new BotConfig(directory)
+    assert.equal(config.file, join(directory, 'config', 'bots.json'))
+    assert.notEqual(config.file, new BotConfig().file)
     const entries = ['group', 'private'].map(kind => ({
       id: kind, name: kind, builtin: true, kind, enabled: false, groups: [], people: [],
       prompt: '', modelId: null, tools: [], commands: [], trigger: defaultMessageTrigger(),
     }))
     entries[0].trigger = { mode: 'regex', keywords: '', pattern: '^帮助' }
     await config.save({ version: 1, entries })
-    const loaded = new BotConfig()
+    const loaded = new BotConfig(directory)
     await loaded.load({} as never, {} as never)
     assert.deepEqual(loaded.entries[0].trigger, entries[0].trigger)
     await assert.rejects(config.save({ version: 1, entries: entries.map(entry => ({ ...entry, trigger: { mode: 'regex', keywords: '', pattern: '[' } })) }))
     assert.equal(config.entries[0].trigger.pattern, '^帮助')
   } finally {
-    if (previous === undefined) delete process.env.CIRCLE_DATA_DIR
-    else process.env.CIRCLE_DATA_DIR = previous
     await rm(directory, { recursive: true, force: true })
   }
 })
@@ -87,10 +85,12 @@ test('群聊和私聊未命中消息保留历史但不进入模型上下文', as
   QQEvents.receiver = handler => { handleMessage = handler; return () => {} }
   const selected = { id: 'test', modelId: 'model', trigger: { mode: 'keyword', keywords: '帮助', pattern: '' }, commands: [] }
   const enqueued: unknown[] = []
+  const workspaces: unknown[] = []
   const dependencies = {
     accountConfig: { active: { appId: '123', clientSecret: 'test', account: { id: 'bot' } } },
     aiConfig: { get: () => ({}) }, botConfig: { resolve: () => selected, commandEnabled: () => false },
-    groupAgent: { restore: () => {}, enqueue: (...args: unknown[]) => { enqueued.push(args); return Promise.resolve() }, reset: () => {} },
+    groupAgent: { isRunning: () => false, restore: () => {}, enqueue: (...args: unknown[]) => { enqueued.push(args); return Promise.resolve() }, reset: () => {} },
+    dsh: { ensure: async (scope: unknown) => { workspaces.push(scope); return undefined }, start: () => {}, stop: () => {} },
     mcpConfig: {}, schedules: {}, store, updates: { publish: () => {} }, mode: 'off',
   } as unknown as Parameters<typeof createBot>[0]
   const bot = createBot(dependencies)
@@ -106,6 +106,9 @@ test('群聊和私聊未命中消息保留历史但不进入模型上下文', as
       assert.equal(context[0].text, '请帮助我')
     }
     assert.equal(enqueued.length, 2)
+    assert.equal(workspaces.length, 4)
+    assert.deepEqual(workspaces[0], { appId: '123', kind: 'group', target: 'group' })
+    assert.deepEqual(workspaces[2], { appId: '123', kind: 'private', target: 'user' })
     selected.trigger = { mode: 'mention', keywords: '', pattern: '' }
     const event = received('平台移除 @ 后的正文')
     if (event.kind === 'group') event.mentionsBot = true

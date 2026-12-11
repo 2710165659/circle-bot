@@ -7,13 +7,12 @@ import { errorText, request } from '../api/request.js'
 import { conversationContacts } from '../api/settings.js'
 import ContactAvatar from '../components/groups/ContactAvatar.vue'
 import SettingsPage from '../components/SettingsPage.vue'
-import type { AIProtocol } from '../../../shared/AIProviders.js'
 import FloatingAdd from '../components/FloatingAdd.vue'
 import type { BotEntry } from '../../../server/custom-agent/BotConfig.js'
 import { defaultMessageTrigger, messageTriggerError, messageTriggerOptions } from '../../../shared/MessageTrigger.js'
 import MessageTriggerFields from '../components/bots/MessageTriggerFields.vue'
 
-interface ModelEntry { id: string; protocol: AIProtocol; model: string; hasApiKey: boolean }
+interface ModelEntry { id: string; name: string; model: string; hasApiKey: boolean }
 interface ToolEntry { id: string; name: string; description?: string }
 const entries = ref<BotEntry[]>([])
 const models = ref<ModelEntry[]>([])
@@ -72,7 +71,7 @@ function toggleAllTools() {
   if (!draft.value) return
   draft.value.tools = allToolsSelected.value ? [] : tools.value.map(tool => tool.id)
 }
-function toggleCommand(command: 'new' | 'compact') {
+function toggleCommand(command: 'new' | 'compact' | 'stop') {
   if (!draft.value) return
   const index = draft.value.commands.indexOf(command)
   if (index >= 0) draft.value.commands.splice(index, 1)
@@ -122,7 +121,8 @@ async function remove() {
   } catch (cause) { localError.value = errorText(cause) }
   finally { busy.value = false }
 }
-function modelName(id: string | null) { const item = models.value.find(model => model.id === id); return item ? `${item.protocol} · ${item.model}` : '未设置' }
+function modelLabel(model: ModelEntry) { return model.name.trim() ? `${model.name}（${model.model}）` : model.model }
+function modelName(id: string | null) { const item = models.value.find(model => model.id === id); return item ? modelLabel(item) : '未设置' }
 </script>
 
 <template>
@@ -151,7 +151,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
       <h2 class="text-lg font-semibold">{{ entries.some(entry => entry.id === draft?.id) ? '编辑 BOT 配置' : '添加 BOT 配置' }}</h2>
       <fieldset class="mt-4 grid gap-4" :disabled="busy">
         <label v-if="!draft.builtin" class="field-label">配置名称<input v-model.trim="draft.name" class="input w-full" required maxlength="100"></label>
-        <label class="field-label">回复模型<select v-model="draft.modelId" class="select w-full" required><option v-for="model in models" :key="model.id" :value="model.id">{{ model.protocol }} · {{ model.model }}</option></select></label>
+        <label class="field-label">回复模型<select v-model="draft.modelId" class="select w-full" required><option v-for="model in models" :key="model.id" :value="model.id">{{ modelLabel(model) }}</option></select></label>
         <MessageTriggerFields v-model="draft.trigger" />
         <label class="field-label"><span class="flex items-center justify-between">提示词<button type="button" class="btn btn-ghost btn-xs" @click="restorePrompt">恢复默认</button></span><textarea v-model="draft.prompt" class="textarea w-full" rows="5" maxlength="32000"></textarea></label>
         <section v-if="!draft.builtin"><h3 class="mb-2 font-semibold">生效会话</h3><div class="flex flex-wrap gap-2"><button v-for="option in [{ id: 'group', name: '群聊' }, { id: 'private', name: '私聊' }]" :key="option.id" type="button" class="btn btn-sm rounded-full" :class="kindFilter === option.id ? 'btn-primary' : 'btn-ghost'" @click="kindFilter = option.id as 'group' | 'private'">{{ option.name }}</button><label class="ml-auto"><input v-model="search" class="input input-sm" placeholder="搜索会话"></label></div>
@@ -166,7 +166,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
             </div>
           </div>
         </details>
-        <section><h3 class="mb-2 font-semibold">全局命令（群聊仅@生效）</h3><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('new')" @change="toggleCommand('new')">/new · 开启新对话</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('compact')" @change="toggleCommand('compact')">/compact · 压缩对话</label></div></section>
+        <section><h3 class="mb-2 font-semibold">全局命令（群聊仅@生效）</h3><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('stop')" @change="toggleCommand('stop')">/stop · 停止任务，保留上下文</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('new')" @change="toggleCommand('new')">/new · 开启新对话</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('compact')" @change="toggleCommand('compact')">/compact · 压缩对话</label></div></section>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
       <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn btn-primary" :disabled="busy || !!pendingToggle">保存</button></div>
