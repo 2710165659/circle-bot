@@ -17,6 +17,11 @@ export interface TrajectoryDetail {
   images?: { mimeType: string; data: string }[]
 }
 
-export type TrajectoryContextEntry =
-  | { kind: 'message'; message: HistoryMessage; events: TrajectoryEvent[] }
-  | { kind: 'summary'; text: string; timestamp: string }
+export interface TrajectoryContextEntry {
+  kind: 'context'
+  index: number
+  role: string
+  timestamp: string
+  preview: string
+  content: unknown
+}

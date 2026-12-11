@@ -3,16 +3,15 @@ import type { ConversationScope, MessageStore } from '../mcps/qqbot-mcp-bridge/M
 import type { ChatEntry } from './GroupAgent.js'
 
 export function contextReferences(context: readonly ChatEntry[]) {
-  return context.flatMap(({ ref }) => ref ? [ref] : [])
+  return [...new Set(context.flatMap(({ ref }) => ref ? [ref] : []))]
 }
 
-export function trajectoryContext(store: MessageStore, scope: ConversationScope, context: readonly ChatEntry[]): TrajectoryContextEntry[] {
-  const refs = contextReferences(context)
-  const messages = store.historyByRefs(scope, refs)
-  const events = store.trajectory.summaries([...messages.keys()])
-  return context.flatMap<TrajectoryContextEntry>(({ ref, text, timestamp }) => {
-    if (!ref) return [{ kind: 'summary', text, timestamp: new Date(timestamp).toISOString() }]
-    const message = messages.get(ref)
-    return message ? [{ kind: 'message', message, events: events.get(ref) ?? [] }] : []
+export function trajectoryContext(_store: MessageStore, _scope: ConversationScope, context: readonly ChatEntry[]): TrajectoryContextEntry[] {
+  return context.map((entry, index) => {
+    const message = entry.message
+    const blocks = message && Array.isArray(message.content) ? message.content : []
+    const role = message?.role ?? entry.role
+    const preview = blocks.map(block => block.type === 'toolCall' ? `${block.name} ${JSON.stringify(block.arguments)}` : block.type === 'text' ? block.text : block.type === 'thinking' ? block.thinking : '[image]').join('\n') || entry.text || (typeof message?.content === 'string' ? message.content : '')
+    return { kind: 'context', index, role, timestamp: new Date(entry.timestamp).toISOString(), preview, content: message ?? { role: entry.role, content: entry.text, timestamp: entry.timestamp } }
   })
 }

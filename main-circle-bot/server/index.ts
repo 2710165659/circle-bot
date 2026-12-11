@@ -1,3 +1,4 @@
+import { ModelContextStore } from './storage/ModelContextStore.js'
 import './config/paths.js'
 import { DshWebProxy } from './http/DshWebProxy.js'
 import { DshIntegration } from './dsh/DshIntegration.js'
@@ -38,7 +39,7 @@ await aiConfig.load()
 const botRuntimeConfig = new BotRuntimeConfig()
 await botRuntimeConfig.load(aiConfig, mcpConfig)
 const updates = new LiveUpdates()
-const groupAgent = new GroupAgent(scope => updates.publish(scope, 'trajectory'))
+const groupAgent = new GroupAgent(scope => updates.publish(scope, 'trajectory'), new ModelContextStore(store.db))
 
 const botConfig = new BotConfig()
 await botConfig.load()

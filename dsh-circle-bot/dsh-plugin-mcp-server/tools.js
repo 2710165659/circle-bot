@@ -14,7 +14,7 @@ const source = z.strictObject({ appId: z.string().regex(/^[\w-]{1,100}$/), kind:
 
 const definitions = {
   dsh_new_session: {
-    description: 'Open a new DSH session in the source conversation workspace. Returns sessionId and workspaceId. Optionally submit an initial prompt asynchronously; use the returned ID with dsh_send, dsh_status and dsh_history.',
+    description: 'Open a new DSH session in the source conversation workspace. Returns sessionId and workspaceId. Completion of an initial task is automatically reported as a system event; do not poll. Optionally submit an initial prompt asynchronously; use the returned ID with dsh_send, dsh_status and dsh_history.',
     schema: z.strictObject({ source: source.optional(), agentPreset: z.string().min(1).optional(), prompt: prompt.optional(), idempotencyKey: key }),
     readOnly: false
   },
@@ -24,7 +24,7 @@ const definitions = {
     readOnly: true
   },
   dsh_send: {
-    description: 'Submit one task to the target DSH session and return admission immediately, without waiting for model output. Reuse the same idempotencyKey only when retrying the same task.',
+    description: 'Submit one task asynchronously. Circle Bot automatically provides a system completion event with status and results. Do not poll status/history to await completion; use them only for explicit progress inquiries or detailed history. Reuse the same idempotencyKey only when retrying the same task.',
     schema: z.strictObject({ sessionId, prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']).default('queue'), images: z.array(image).optional() }),
     readOnly: false
   },
