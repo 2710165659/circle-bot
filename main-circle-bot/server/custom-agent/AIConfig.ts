@@ -50,7 +50,7 @@ export class AIConfig {
     const name = typeof input.name === 'string' ? input.name.trim() : ''
     if (name.length > 100) throw new Error('名称不能超过 100 个字符。')
     if (model.length > 256 || (requireModel && !model) || input.apiKey.length > 8192) throw new Error('请填写有效的模型。')
-    const maxTokens = input.maxTokens ?? 2048
+    const maxTokens = input.maxTokens ?? 10_000
     const timeoutSeconds = input.timeoutSeconds ?? 60
     const temperature = input.temperature
     const topP = input.topP
@@ -98,3 +98,4 @@ export class AIConfig {
 
   async remove(id: string) { await this.save(this.entries.filter(entry => entry.id !== id)) }
 }
+

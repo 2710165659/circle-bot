@@ -93,7 +93,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
 
   function handleMessage(received: ReceivedMessage) {
     const saved = recordMessage(received)
-    if (!saved?.inserted || received.message.author.bot || received.senderOpenId === latestAccount?.id) return
+    if (!saved?.inserted || received.senderOpenId === latestAccount?.id) return
     const originalText = typeof received.message.content === 'string' ? received.message.content.trim() : ''
     const commandText = originalText.replace(/<@!?[\w-]+>|<qqbot-at-user\s+id="[\w-]+"\s*\/>|<qqbot-at-everyone\s*\/>|[\u200B-\u200D\uFEFF]/g, ' ').trim()
     const activeApi = api
@@ -450,3 +450,4 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
 
   return { appId: () => credentials?.appId, accountAvatar: () => latestAccount?.avatar, messages, getStatus, configure: configureBot, logout, startEvents, stop, webhookEnabled: () => !!receiveWebhook, handleWebhook }
 }
+

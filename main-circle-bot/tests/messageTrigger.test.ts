@@ -114,9 +114,23 @@ test('群聊和私聊未命中消息保留历史但不进入模型上下文', as
     if (event.kind === 'group') event.mentionsBot = true
     handleMessage(event)
     assert.equal(enqueued.length, 3)
+    const robot = received('请帮助我')
+    if (robot.kind !== 'group') throw new Error('群聊测试数据错误')
+    robot.senderOpenId = 'D2B887E12FF11F27BCDB591E5A5453B9'
+    robot.message.author.member_openid = 'D2B887E12FF11F27BCDB591E5A5453B9'
+    robot.message.author.member_nickname = '某不知名水产'
+    robot.message.author.bot = true
+    selected.trigger = { mode: 'keyword', keywords: '帮助', pattern: '' }
+    handleMessage(robot)
+    assert.equal(enqueued.length, 4)
+    const robotScope = { appId: '123', kind: 'group' as const, target: 'group' }
+    const robotContext = store.query(robotScope, { contextOnly: true }).messages
+    assert.equal(robotContext.at(-1)?.member_openid, 'D2B887E12FF11F27BCDB591E5A5453B9')
+    assert.equal(robotContext.at(-1)?.name, '某不知名水产')
   } finally {
     bot.stop()
     store.close()
     await rm(directory, { recursive: true, force: true })
   }
 })
+

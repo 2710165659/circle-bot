@@ -19,7 +19,7 @@ const models = ref<{ id: string; name: string }[]>([])
 const modelHint = ref('')
 const connected = ref(false)
 const confirmingDelete = ref(false)
-const form = reactive({ protocol: 'openai-completions' as AIProtocol, baseUrl: String(aiProviders[0].baseUrl), model: '', name: '', apiKey: '', maxTokens: 2048, maxContext: 1_000_000, temperature: '', topP: '', timeoutSeconds: 60, reasoning: 'off', parameters: '', multimodal: false })
+const form = reactive({ protocol: 'openai-completions' as AIProtocol, baseUrl: String(aiProviders[0].baseUrl), model: '', name: '', apiKey: '', maxTokens: 10_000, maxContext: 1_000_000, temperature: '', topP: '', timeoutSeconds: 60, reasoning: 'off', parameters: '', multimodal: false })
 const editing = computed(() => !!editingId.value)
 
 async function load() {
@@ -30,7 +30,7 @@ onMounted(load)
 
 function open(current?: Entry) {
   editingId.value = current?.id ?? ''
-  Object.assign(form, { protocol: current?.protocol ?? 'openai-completions', baseUrl: current?.baseUrl ?? String(aiProviders[0].baseUrl), model: current?.model ?? '', name: current?.name ?? '', apiKey: '', maxTokens: current?.maxTokens ?? 2048, maxContext: current?.maxContext ?? (/gpt/i.test(current?.model ?? '') ? 256_000 : 1_000_000), temperature: current?.temperature?.toString() ?? '', topP: current?.topP?.toString() ?? '', timeoutSeconds: current?.timeoutSeconds ?? 60, reasoning: current?.reasoning ?? 'off', parameters: current && Object.keys(current.parameters).length ? JSON.stringify(current.parameters, null, 2) : '', multimodal: current?.multimodal ?? false })
+  Object.assign(form, { protocol: current?.protocol ?? 'openai-completions', baseUrl: current?.baseUrl ?? String(aiProviders[0].baseUrl), model: current?.model ?? '', name: current?.name ?? '', apiKey: '', maxTokens: current?.maxTokens ?? 10_000, maxContext: current?.maxContext ?? (/gpt/i.test(current?.model ?? '') ? 256_000 : 1_000_000), temperature: current?.temperature?.toString() ?? '', topP: current?.topP?.toString() ?? '', timeoutSeconds: current?.timeoutSeconds ?? 60, reasoning: current?.reasoning ?? 'off', parameters: current && Object.keys(current.parameters).length ? JSON.stringify(current.parameters, null, 2) : '', multimodal: current?.multimodal ?? false })
   models.value = []; formError.value = ''; modelHint.value = ''; connected.value = false
   confirmingDelete.value = false
   if (advanced.value) advanced.value.open = false
@@ -93,3 +93,4 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
     </form>
   </dialog>
 </template>
+
