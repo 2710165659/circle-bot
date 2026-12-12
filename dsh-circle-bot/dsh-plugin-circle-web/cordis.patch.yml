@@ -1,0 +1,15 @@
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-settings-models
+  disabled: true
+
+- id: ui-agent-preset
+  disabled: true
+
+- insert:
+    - id: circle-web
+      name: '@local/dsh-plugin-circle-web'

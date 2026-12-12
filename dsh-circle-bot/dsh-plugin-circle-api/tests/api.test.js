@@ -39,7 +39,7 @@ test('conversation workspaces use chat, isolate sources, reuse after restart and
     workspaceController: { create: async ({ path }) => {
       let workspace = [...workspaces.values()].find(item => item.path === path)
       if (!workspace) { workspace = { id: path, path, sessionIds: [] }; workspaces.set(path, workspace) }
-      return { workspace }
+      return { workspace: { ...workspace, workspaceId: workspace.id, id: undefined } }
     } },
     workspaceRegistry: { get: id => workspaces.get(id), archivedSessionIds: [] },
     sessionController: { create: async ({ workspaceId }) => { const sessionId = `session-${++count}`; workspaces.get(workspaceId).sessionIds.push(sessionId); return { sessionId } } }
@@ -55,6 +55,8 @@ test('conversation workspaces use chat, isolate sources, reuse after restart and
   assert.equal((await service.create({ source, idempotencyKey: 'new-key' })).sessionId, keyed.sessionId)
   assert.equal((await service.create({ source, reuse: true })).sessionId, keyed.sessionId)
   assert.notEqual((await service.create({ source: { ...source, kind: 'private' }, reuse: true })).path, first.path)
+  await service.assertSession({ source, sessionId: first.sessionId })
+  await assert.rejects(service.assertSession({ source: { ...source, kind: 'private' }, sessionId: first.sessionId }), /current conversation/)
   assert.equal((await readdir(home)).includes('sessions'), false)
   assert.throws(() => service.create({ source: { ...source, target: '../bad' } }))
 })

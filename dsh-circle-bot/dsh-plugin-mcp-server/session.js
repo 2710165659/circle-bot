@@ -10,7 +10,7 @@ function promptContent(prompt, images = []) {
   return [{ type: 'text', text: prompt }, ...images.map(image => ({ type: 'image', ...image }))]
 }
 
-function sessionTools(controller, query, sessionId) {
+function sessionTools(controller, query, sessionId, models) {
   const id = () => {
     if (!sessionId) throw new Error('Configure sessionId before calling DSH MCP tools.')
     return sessionId
@@ -28,6 +28,8 @@ function sessionTools(controller, query, sessionId) {
     }
   }
   const admit = async (args, requestId, signal) => {
+    signal.throwIfAborted()
+    if (models) await models.prepare(id())
     signal.throwIfAborted()
     const result = await controller.prompt({ requestId, sessionId: id(), mode: args.mode, content: promptContent(args.prompt, args.images) }, signal)
     if (result.accepted !== true) throw new Error('DSH did not accept the prompt.')
@@ -87,21 +89,34 @@ function sessionTools(controller, query, sessionId) {
   }
 }
 
-export function createSessionTools(controller, query, defaultSessionId = '', sessions) {
+export function createSessionTools(controller, query, defaultSessionId = '', sessions, models) {
   return async (name, input = {}, signal = new AbortController().signal) => {
     const args = parseToolArguments(name, input)
     if (name === 'dsh_list_sessions') {
       if (!sessions) throw new Error('Enable the Circle API plugin to list sessions.')
-      return sessions.list(args, signal)
+      const { source, ...filter } = args
+      if (source) {
+        const binding = await sessions.create({ source, reuse: true })
+        if (filter.workspaceId && filter.workspaceId !== binding.workspaceId) throw new Error('Workspace does not belong to the current conversation.')
+        filter.workspaceId = binding.workspaceId
+      }
+      return sessions.list(filter, signal)
     }
     if (name === 'dsh_new_session') {
       if (!sessions || !args.source) throw new Error('A conversation source is required to create a session.')
       if (args.prompt && !args.idempotencyKey) throw new Error('idempotencyKey is required with prompt.')
       const created = await sessions.create({ source: args.source, reuse: false, agentPreset: args.agentPreset, idempotencyKey: args.idempotencyKey })
       if (!args.prompt) return created
-      const sent = await sessionTools(controller, query, created.sessionId)('dsh_send', { prompt: args.prompt, idempotencyKey: args.idempotencyKey, mode: 'queue' }, signal)
+      const sent = await sessionTools(controller, query, created.sessionId, models)('dsh_send', { prompt: args.prompt, idempotencyKey: args.idempotencyKey, mode: 'queue' }, signal)
       return { ...created, ...sent }
     }
-    return sessionTools(controller, query, args.sessionId ?? defaultSessionId)(name, args, signal)
+    let sessionId = args.sessionId ?? defaultSessionId
+    if (args.source) {
+      if (!sessions) throw new Error('Enable the Circle API plugin to resolve the conversation workspace.')
+      const binding = await sessions.create({ source: args.source, reuse: true })
+      sessionId = args.sessionId ?? binding.sessionId
+      await sessions.assertSession({ source: args.source, sessionId })
+    }
+    return sessionTools(controller, query, sessionId, models)(name, args, signal)
   }
 }

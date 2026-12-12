@@ -7,7 +7,9 @@
         "@deepseek-ai/dsh-base",
         "@deepseek-ai/dsh-web-app",
         "@local/dsh-plugin-circle-api",
-        "@local/dsh-plugin-mcp-server"
+        "@local/dsh-plugin-mcp-server",
+        "@local/dsh-plugin-circle-web",
+        "@local/dsh-plugin-circle-model"
       ]
     }
   }

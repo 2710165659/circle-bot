@@ -20,32 +20,32 @@ const definitions = {
   },
   dsh_list_sessions: {
     description: 'List DSH sessions with cursor pagination. Pass nextCursor back as cursor. Optionally filter by workspaceId.',
-    schema: z.strictObject({ limit: z.number().int().min(1).max(100).default(20), cursor: z.string().optional(), workspaceId: z.string().optional() }),
+    schema: z.strictObject({ source: source.optional(), limit: z.number().int().min(1).max(100).default(20), cursor: z.string().optional(), workspaceId: z.string().optional() }),
     readOnly: true
   },
   dsh_send: {
     description: 'Submit one task asynchronously. Circle Bot automatically provides a system completion event with status and results. Do not poll status/history to await completion; use them only for explicit progress inquiries or detailed history. Reuse the same idempotencyKey only when retrying the same task.',
-    schema: z.strictObject({ sessionId, prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']).default('queue'), images: z.array(image).optional() }),
+    schema: z.strictObject({ source: source.optional(), sessionId, prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']).default('queue'), images: z.array(image).optional() }),
     readOnly: false
   },
   dsh_status: {
     description: 'Read session execution state. Optional waitMs waits for idle, pending input, or timeout. Retrieve replies only through dsh_history.',
-    schema: z.strictObject({ sessionId, waitMs: waitMs.default(0) }),
+    schema: z.strictObject({ source: source.optional(), sessionId, waitMs: waitMs.default(0) }),
     readOnly: true
   },
   dsh_history: {
     description: 'Retrieve replies and messages incrementally from the durable session log, not the current model context. Start sinceSeq at -1, then use nextSeq; continue immediately while hasMore is true. Truncation discards the tail of individual messages.',
-    schema: z.strictObject({ sessionId, sinceSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(-1), role: z.enum(['user', 'assistant', 'tool', 'all']).default('all'), includeToolCalls: z.boolean().default(false), maxCharsPerMessage: z.number().int().min(1).max(100000).default(20000) }),
+    schema: z.strictObject({ source: source.optional(), sessionId, sinceSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(-1), role: z.enum(['user', 'assistant', 'tool', 'all']).default('all'), includeToolCalls: z.boolean().default(false), maxCharsPerMessage: z.number().int().min(1).max(100000).default(20000) }),
     readOnly: true
   },
   dsh_interrupt: {
     description: 'Optionally clear queued input, cancel the active turn, and wait up to waitMs for idle or pending input. Cancellation admission does not guarantee the turn has stopped.',
-    schema: z.strictObject({ sessionId, clearQueue: z.boolean().default(false), waitMs: waitMs.default(0) }),
+    schema: z.strictObject({ source: source.optional(), sessionId, clearQueue: z.boolean().default(false), waitMs: waitMs.default(0) }),
     readOnly: false
   },
   dsh_send_batch: {
     description: 'Submit prompts in order as queued work. Retry with the same idempotencyKey and identical prompts after partial failure; accepted items are deduplicated by DSH.',
-    schema: z.strictObject({ sessionId, prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
+    schema: z.strictObject({ source: source.optional(), sessionId, prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
     readOnly: false
   }
 }

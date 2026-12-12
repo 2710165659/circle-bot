@@ -1,0 +1,9 @@
+- id: llm-pi-ai
+  disabled: true
+
+- id: agent-default-model
+  disabled: true
+
+- insert:
+    - id: circle-model
+      name: '@local/dsh-plugin-circle-model'

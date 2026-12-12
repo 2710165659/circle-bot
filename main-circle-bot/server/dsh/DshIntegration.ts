@@ -55,10 +55,16 @@ export class DshIntegration {
   async prepare(entry: MCPEntry, name: string, input: Record<string, unknown>, scope: ConversationScope) {
     if (entry.id !== 'dsh' && !entry.catalog?.some(tool => tool.name === 'dsh_send') && !entry.url?.includes('/mcp/circle-bot')) return input
     if (name === 'dsh_new_session') return { ...input, source: scope }
-    if (!['dsh_send', 'dsh_status', 'dsh_history', 'dsh_interrupt', 'dsh_send_batch'].includes(name) || input.sessionId) return input
+    if (name === 'dsh_list_sessions') {
+      const session = await this.ensure(scope, entry)
+      if (!session) throw new Error('Unable to create the conversation DSH workspace.')
+      return { ...input, source: scope, workspaceId: session.workspaceId }
+    }
+    if (!['dsh_send', 'dsh_status', 'dsh_history', 'dsh_interrupt', 'dsh_send_batch'].includes(name)) return input
+    if (input.sessionId) return { ...input, source: scope }
     const session = await this.ensure(scope, entry)
     if (!session) throw new Error('Unable to create the conversation DSH session.')
-    return { ...input, sessionId: session.sessionId }
+    return { ...input, source: scope, sessionId: session.sessionId }
   }
 
   track(entry: MCPEntry, scope: ConversationScope, sessionId: string, requestId: string) {

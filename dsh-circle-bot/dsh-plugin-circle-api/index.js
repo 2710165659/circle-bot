@@ -16,6 +16,7 @@ export function apply(ctx, config) {
     create(args) { return sessions.create(args) }
     list(args, signal) { return sessions.list(args, signal) }
     task(args) { return sessions.task(args) }
+    assertSession(args) { return sessions.assertSession(args) }
   }
   ctx.effect(() => {
     const restoreAuth = installApiAuth(ctx.webServer.server, token)

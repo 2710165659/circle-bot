@@ -32,6 +32,8 @@ test('DSH source injection, durable completion, retry and deduplication', async 
   assert.equal(requests.length, 1)
   assert.equal((await integration.prepare(entry, 'dsh_send', { prompt: 'task' }, scope)).sessionId, 's1')
   assert.equal((await integration.prepare(entry, 'dsh_send', { sessionId: 'explicit' }, scope)).sessionId, 'explicit')
+  assert.deepEqual((await integration.prepare(entry, 'dsh_send', { sessionId: 'explicit', source: { kind: 'private' } }, scope)).source, scope)
+  assert.deepEqual(await integration.prepare(entry, 'dsh_list_sessions', { workspaceId: 'wrong' }, scope), { workspaceId: 'w1', source: scope })
   assert.deepEqual((await integration.prepare(entry, 'dsh_new_session', { source: { target: 'wrong' } }, scope)).source, scope)
   integration.track(entry, scope, 's1', 'r1')
   integration.track(entry, scope, 's1', 'r1')

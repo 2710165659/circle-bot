@@ -13,7 +13,7 @@ try {
     Copy-Item -Path (Join-Path $PSScriptRoot 'dsh-circle-bot/cicle-bot-profile/*') -Destination $profileTarget -Recurse -Force
     Push-Location $profileTarget
     try {
-        & npm.cmd install --no-package-lock --no-audit --no-fund (Join-Path $PSScriptRoot 'dsh-circle-bot/dsh-plugin-circle-api') (Join-Path $PSScriptRoot 'dsh-circle-bot/dsh-plugin-mcp-server') *> (Join-Path $runtimeDirectory 'install.log')
+        & npm.cmd install --no-package-lock --no-audit --no-fund (Join-Path $PSScriptRoot 'dsh-circle-bot/dsh-plugin-circle-api') (Join-Path $PSScriptRoot 'dsh-circle-bot/dsh-plugin-mcp-server') (Join-Path $PSScriptRoot 'dsh-circle-bot/dsh-plugin-circle-web') (Join-Path $PSScriptRoot 'dsh-circle-bot/dsh-plugin-circle-model') *> (Join-Path $runtimeDirectory 'install.log')
         if ($LASTEXITCODE -ne 0) { throw 'Plugin installation failed. Check .local/runtime/install.log.' }
     } finally { Pop-Location }
     $dshUrl = [uri]$env:CIRCLE_DSH_URL

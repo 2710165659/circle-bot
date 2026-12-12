@@ -40,11 +40,11 @@ export class CircleSessions {
     if (reuse || idempotencyKey) {
       let saved
       try { saved = JSON.parse(await readFile(file, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
-      const entity = this.ctx.workspaceRegistry.get(workspace.id)
-      if (saved && entity?.sessionIds.includes(saved.sessionId) && !this.ctx.workspaceRegistry.archivedSessionIds.includes(saved.sessionId)) return { ...saved, workspaceId: workspace.id, path: canonicalPath }
+      const entity = this.ctx.workspaceRegistry.get(workspace.workspaceId)
+      if (saved && entity?.sessionIds.includes(saved.sessionId) && !this.ctx.workspaceRegistry.archivedSessionIds.includes(saved.sessionId)) return { ...saved, workspaceId: workspace.workspaceId, path: canonicalPath }
     }
-    const created = await this.ctx.sessionController.create({ workspaceId: workspace.id, ...(agentPreset ? { agentPreset } : {}) })
-    const result = { sessionId: created.sessionId, workspaceId: workspace.id, path: canonicalPath }
+    const created = await this.ctx.sessionController.create({ workspaceId: workspace.workspaceId, ...(agentPreset ? { agentPreset } : {}) })
+    const result = { sessionId: created.sessionId, workspaceId: workspace.workspaceId, path: canonicalPath }
     await mkdir(directory, { recursive: true })
     const temporary = `${file}.${randomUUID()}.tmp`
     await writeFile(temporary, JSON.stringify(result), { mode: 0o600 })
@@ -74,6 +74,12 @@ export class CircleSessions {
     const items = rows.slice(0, limit)
     const last = items.at(-1)
     return { items, nextCursor: rows.length > limit ? Buffer.from(JSON.stringify([last.createdAt, last.sessionId])).toString('base64url') : null }
+  }
+
+  async assertSession({ source, sessionId }) {
+    const binding = await this.create({ source, reuse: true })
+    const workspace = this.ctx.workspaceRegistry.get(binding.workspaceId)
+    if (!workspace?.sessionIds.includes(sessionId) || this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) throw new Error('Session does not belong to the current conversation workspace.')
   }
 
   async interrupt({ sessionId }) {
