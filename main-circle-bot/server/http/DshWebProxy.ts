@@ -5,7 +5,7 @@ import { request as httpsRequest } from 'node:https'
 import type { Duplex } from 'node:stream'
 import type { ManagementAuth } from './ManagementAuth.js'
 import type { MCPConfig } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
-import { dshConnection } from '../dsh/connection.js'
+import { dshConnection } from '../mcps/dsh/connection.js'
 
 const cookieName = 'circle-dsh-session'
 const launchPath = '/__circle_dsh_launch'

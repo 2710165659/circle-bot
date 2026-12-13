@@ -14,9 +14,11 @@ import MessageTriggerFields from '../components/bots/MessageTriggerFields.vue'
 
 interface ModelEntry { id: string; name: string; model: string; hasApiKey: boolean }
 interface ToolEntry { id: string; name: string; description?: string }
+interface SkillEntry { id: string; name: string; filename: string; description?: string }
 const entries = ref<BotEntry[]>([])
 const models = ref<ModelEntry[]>([])
 const tools = ref<ToolEntry[]>([])
+const skills = ref<SkillEntry[]>([])
 const contacts = ref<ConversationContact[]>([])
 const loading = ref(true)
 const busy = ref(false)
@@ -30,6 +32,7 @@ const deleteTarget = ref<BotEntry>()
 const search = ref('')
 const kindFilter = ref<'group' | 'private'>('group')
 const allToolsSelected = computed(() => tools.value.length > 0 && tools.value.every(tool => draft.value?.tools.includes(tool.id)))
+const skillNames = (entry: BotEntry) => entry.skills.map(id => skills.value.find(skill => skill.id === id)?.name ?? id)
 const visibleContacts = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   return contacts.value.filter(contact => contact.kind === kindFilter.value && (!query || `${contactDisplayName(contact)} ${contact.id}`.toLocaleLowerCase().includes(query)))
@@ -41,16 +44,16 @@ const shortened = (items: string[], limit: number) => items.length > limit ? `${
 async function load() {
   loading.value = true
   try {
-    const [result, directory] = await Promise.all([request<{ entries: BotEntry[]; models: ModelEntry[]; tools: ToolEntry[] }>('/api/bot-config'), conversationContacts()])
-    entries.value = result.entries; models.value = result.models; tools.value = result.tools; contacts.value = directory.contacts
+    const [result, directory, skillResult] = await Promise.all([request<{ entries: BotEntry[]; models: ModelEntry[]; tools: ToolEntry[] }>('/api/bot-config'), conversationContacts(), request<{ skills: SkillEntry[] }>('/api/skills')])
+    entries.value = result.entries; models.value = result.models; tools.value = result.tools; contacts.value = directory.contacts; skills.value = skillResult.skills
   } catch (cause) { error.value = errorText(cause) }
   finally { loading.value = false }
 }
 onMounted(load)
 
 function open(entry?: BotEntry) {
-  draft.value = entry ? { ...entry, trigger: { ...entry.trigger }, groups: [...entry.groups], people: [...entry.people], tools: [...entry.tools], commands: [...entry.commands] }
-    : { id: crypto.randomUUID(), name: '', enabled: true, builtin: false, kind: 'custom', groups: [], people: [], prompt: '', modelId: models.value[0]?.id ?? null, tools: tools.value.filter(tool => tool.id.startsWith('mcp:qq/')).map(tool => tool.id), commands: [], trigger: defaultMessageTrigger() }
+  draft.value = entry ? { ...entry, trigger: { ...entry.trigger }, groups: [...entry.groups], people: [...entry.people], tools: [...entry.tools], skills: [...entry.skills], commands: [...entry.commands] }
+    : { id: crypto.randomUUID(), name: '', enabled: true, builtin: false, kind: 'custom', groups: [], people: [], prompt: '', modelId: models.value[0]?.id ?? null, tools: tools.value.filter(tool => tool.id.startsWith('mcp:qq/')).map(tool => tool.id), skills: [], commands: [], trigger: defaultMessageTrigger() }
   localError.value = ''; dialog.value?.showModal()
 }
 function isSelected(contact: ConversationContact) { return !!draft.value && (contact.kind === 'group' ? draft.value.groups : draft.value.people).includes(contact.id) }
@@ -136,6 +139,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
         <div class="space-y-3 p-4 text-sm">
           <p class="line-clamp-2"><span class="font-medium">会话</span> · {{ entry.kind !== 'custom' ? '未分配会话使用此兜底' : shortened(selectedContacts(entry).map(contactDisplayName), 4) }}</p>
           <p class="line-clamp-2"><span class="font-medium">工具</span> · {{ shortened(toolNames(entry), 4) }}</p>
+          <p class="line-clamp-2"><span class="font-medium">Skill</span> · {{ shortened(skillNames(entry), 4) }}</p>
           <p class="line-clamp-3 whitespace-pre-wrap text-base-content/75"><span class="font-medium text-base-content">提示词</span> · {{ entry.prompt || '未设置' }}</p>
           <p class="truncate"><span class="font-medium">模型</span> · {{ modelName(entry.modelId) }}</p>
           <p><span class="font-medium">触发时机</span> · {{ messageTriggerOptions.find(option => option.value === entry.trigger.mode)?.label }}</p>
@@ -154,6 +158,7 @@ function modelName(id: string | null) { const item = models.value.find(model => 
         <label class="field-label">回复模型<select v-model="draft.modelId" class="select w-full" required><option v-for="model in models" :key="model.id" :value="model.id">{{ modelLabel(model) }}</option></select></label>
         <MessageTriggerFields v-model="draft.trigger" />
         <label class="field-label"><span class="flex items-center justify-between">提示词<button type="button" class="btn btn-ghost btn-xs" @click="restorePrompt">恢复默认</button></span><textarea v-model="draft.prompt" class="textarea w-full" rows="5" maxlength="32000"></textarea></label>
+        <section><h3 class="mb-2 font-semibold">启用 Skill</h3><p class="mb-3 text-sm text-base-content/65">已选 Skill 会在会话启动时挂载到 DSH 工作区的 skills 目录。运行 Skill 任务时，请使用上方已启用的 DSH 工具提交给 DSH 执行。</p><div v-if="skills.length" class="grid gap-2 sm:grid-cols-2"><label v-for="skill in skills" :key="skill.id" class="flex items-start gap-2 rounded-md bg-base-200/60 p-2.5 text-sm"><input v-model="draft.skills" type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :value="skill.id"><span class="min-w-0"><span class="block truncate font-medium">{{ skill.name }}</span><span class="block line-clamp-2 text-xs text-base-content/65">{{ skill.description || '未提供描述' }}</span></span></label></div><p v-else class="text-sm text-base-content/65">请先在 Skill 页面添加 Skill。</p></section>
         <section v-if="!draft.builtin"><h3 class="mb-2 font-semibold">生效会话</h3><div class="flex flex-wrap gap-2"><button v-for="option in [{ id: 'group', name: '群聊' }, { id: 'private', name: '私聊' }]" :key="option.id" type="button" class="btn btn-sm rounded-full" :class="kindFilter === option.id ? 'btn-primary' : 'btn-ghost'" @click="kindFilter = option.id as 'group' | 'private'">{{ option.name }}</button><label class="ml-auto"><input v-model="search" class="input input-sm" placeholder="搜索会话"></label></div>
           <ul class="contact-list mt-3 max-h-48 overflow-auto"><li v-for="contact in visibleContacts" :key="`${contact.kind}:${contact.id}`" class="contact-row"><label class="contact-choice"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="isSelected(contact)" @change="toggleContact(contact)"><ContactAvatar :contact="contact"/><span class="truncate">{{ contactDisplayName(contact) }}</span></label></li></ul>
         </section>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
-import { DshIntegration } from '../server/dsh/DshIntegration.js'
+import { DshIntegration } from '../server/mcps/dsh/DshIntegration.js'
 import type { MCPConfig, MCPEntry } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
 
 test('DSH source injection, durable completion, retry and deduplication', async t => {

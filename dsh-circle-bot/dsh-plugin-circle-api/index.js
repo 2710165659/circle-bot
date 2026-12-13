@@ -15,6 +15,7 @@ export function apply(ctx, config) {
     constructor() { super(ctx, 'circleSessions') }
     create(args) { return sessions.create(args) }
     list(args, signal) { return sessions.list(args, signal) }
+    workspace(args) { return sessions.workspace(args) }
     task(args) { return sessions.task(args) }
     assertSession(args) { return sessions.assertSession(args) }
   }

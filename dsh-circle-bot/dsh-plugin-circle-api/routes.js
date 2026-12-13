@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { createSchema, listSchema, taskSchema } from './sessions.js'
+import { createSchema, listSchema, taskSchema, sourceSchema } from './sessions.js'
 
 export function registerApi(webServer, sessions, connection) {
   const routes = [
@@ -8,7 +8,9 @@ export function registerApi(webServer, sessions, connection) {
     ['/circle-api/conversations/ensure', createSchema, args => sessions.create({ ...args, reuse: true })],
     ['/circle-api/sessions/create', createSchema, args => sessions.create({ ...args, reuse: false })],
     ['/circle-api/sessions/list', listSchema, args => sessions.list(args)],
-    ['/circle-api/tasks/read', taskSchema, args => sessions.task(args)]
+    ['/circle-api/tasks/read', taskSchema, args => sessions.task(args)],
+    ['/circle-api/workspace/list', z.strictObject({ source: sourceSchema, path: z.string().optional() }), args => sessions.workspace(args)],
+    ['/circle-api/workspace/read', z.strictObject({ source: sourceSchema, path: z.string().min(1) }), args => sessions.workspace({ ...args, content: true })]
   ]
   const disposers = routes.map(([path, schema, operation]) => webServer.register({ kind: 'exact', path, handler: async (req, res) => {
     if (req.method !== 'POST') {

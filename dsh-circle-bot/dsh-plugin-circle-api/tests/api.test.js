@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
-import { mkdtemp, rm, readdir } from 'node:fs/promises'
+import { mkdtemp, rm, readdir, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { installApiAuth } from '../auth.js'
@@ -58,6 +58,14 @@ test('conversation workspaces use chat, isolate sources, reuse after restart and
   await service.assertSession({ source, sessionId: first.sessionId })
   await assert.rejects(service.assertSession({ source: { ...source, kind: 'private' }, sessionId: first.sessionId }), /current conversation/)
   assert.equal((await readdir(home)).includes('sessions'), false)
+  await writeFile(join(keyed.path, 'dsh_workspace_test.md'), 'workspace content')
+  assert.deepEqual((await service.workspace({ source })).map(item => item.path), ['dsh_workspace_test.md'])
+  const file = await service.workspace({ source, path: 'dsh_workspace_test.md', content: true })
+  assert.equal(file.content, 'workspace content')
+  assert.equal(Buffer.from(file.data, 'base64').toString(), 'workspace content')
+  await assert.rejects(service.workspace({ source, path: '../outside' }), /escapes current conversation/)
+  const privateSource = { ...source, kind: 'private' }
+  await assert.rejects(service.workspace({ source: privateSource, path: 'dsh_workspace_test.md', content: true }))
   assert.throws(() => service.create({ source: { ...source, target: '../bad' } }))
 })
 

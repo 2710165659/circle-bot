@@ -27,7 +27,7 @@ export const historyImageSchema = z.strictObject({
 })
 
 export const attachmentSchema = z.strictObject({
-  source: z.string().min(1).describe('Local file path on the Circle Bot host or an HTTP(S) download URL. DSH paths are on a separate host and must be accessible here before sending.'),
+  source: z.string().min(1).describe('Path in the current conversation DSH workspace (relative paths are resolved there), a Circle Bot host path, or an HTTP(S) download URL.'),
   reference,
 })
 

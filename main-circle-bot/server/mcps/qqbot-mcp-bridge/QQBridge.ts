@@ -8,6 +8,7 @@ import { ConversationPermission } from './ConversationPermission.js'
 import { MessageStore } from './MessageStore.js'
 import { messageAttachments } from '../../storage/historyMessage.js'
 import { qqTools, sendSchema, historySchema, historyImageSchema, historyImageToolName, attachmentSchema, scheduleSchema, scheduleListSchema, scheduleCancelSchema } from './tools.js'
+import type { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 
 import type { ScheduledMessages } from './ScheduledMessages.js'
 import type { ScheduledContent } from './tools.js'
@@ -22,6 +23,7 @@ export class QQBridge {
     private readonly onSent: (message: LiveMessage) => void,
     private readonly schedules?: ScheduledMessages,
     private readonly proactive = false,
+    private readonly workspace?: WorkspaceIntegration,
   ) {}
 
   async call(name: string, args: unknown, signal = this.permission.signal) {
@@ -31,7 +33,9 @@ export class QQBridge {
       if (name === 'qq_history') return this.store.query(this.permission.scope, historySchema.parse(args), this.account.id)
       if (name === historyImageToolName) return await this.viewHistoryImage(historyImageSchema.parse(args), signal)
       if (name === 'qq_send_image' || name === 'qq_send_file') {
-        return await this.sendAttachment(attachmentSchema.parse(args), name === 'qq_send_image' ? 1 : 4)
+        const attachment = attachmentSchema.parse(args)
+        const source = await this.workspaceSource(attachment.source, signal)
+        return await this.sendAttachment({ ...attachment, source }, name === 'qq_send_image' ? 1 : 4)
       }
       const { scope } = this.permission
       if (this.schedules && name === 'qq_schedule_send') return this.schedules.create(scope, scheduleSchema.parse(args))
@@ -106,9 +110,11 @@ export class QQBridge {
     const { scope, api, signal } = this.permission
     const quote = reference ? this.reference(reference) : undefined
     const remote = /^https?:\/\//i.test(source)
-    const fileName = remote ? basename(new URL(source).pathname) : basename(source)
+    const inline = /^data:[^,]*;name=([^;,]+);base64,([A-Za-z0-9+/=]*)$/.exec(source)
+    const fileName = inline ? decodeURIComponent(inline[1]) : remote ? basename(new URL(source).pathname) : basename(source)
     const media = remote
       ? await QQOperations.upload(api, scope.kind, scope.target, { file_type: type, url: source, srv_send_msg: false }, signal)
+      : inline ? await QQOperations.upload(api, scope.kind, scope.target, { file_type: type, file_name: fileName, file_data: inline[2], srv_send_msg: false }, signal)
       : await QQOperations.uploadLocal(api, scope.kind, scope.target, source, type, undefined, signal)
     this.permission.check()
     const body = { msg_type: 7, media: { file_info: media.file_info }, ...this.reply(), message_reference: quote }
@@ -119,6 +125,12 @@ export class QQBridge {
       attachments: [{ filename: fileName, content_type: type === 1 ? 'image' : 'file', url: remote ? source : undefined }],
       message_reference: quote,
     }) }
+  }
+
+  private async workspaceSource(source: string, signal: AbortSignal) {
+    if (/^(?:https?:\/\/|data:)/i.test(source)) return source
+    if (!this.workspace) return source
+    return await this.workspace.resolveFile(this.permission.scope, source, signal)
   }
 
   private reply() {

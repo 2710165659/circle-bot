@@ -1,3 +1,4 @@
+import { workspaceTools } from '../../shared/workspaceTools.js'
 import { dshTools } from '../../shared/dshTools.js'
 import type { DshWebProxy } from './DshWebProxy.js'
 import { createServer } from 'node:http'
@@ -128,6 +129,7 @@ export function createManagementServer({ dshWeb, assets, auth, aiConfig, botRunt
         entries: botRuntimeConfig.entries, models: aiConfig.publicSettings(), error: groupAgent.error,
         tools: [
           ...dshTools.map(tool => ({ id: mcpToolKey('dsh', tool.name), name: tool.name, description: tool.description })),
+          ...workspaceTools.map(tool => ({ id: mcpToolKey('workspace', tool.name), name: tool.name, description: tool.description })),
           ...qqTools.map(tool => ({ id: mcpToolKey('qq', tool.name), name: tool.name, description: tool.description })),
           ...(await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools.map(tool => ({ id: mcpToolKey('deepseek', tool.name), name: tool.name, description: tool.description })) : [],
           ...mcpConfig.entries.filter(entry => entry.transport !== 'builtin').flatMap(entry => (entry.catalog ?? []).map(tool => ({ id: mcpToolKey(entry.id, tool.name), name: tool.name, description: `${entry.name} · ${tool.description ?? tool.name}` }))),
@@ -233,7 +235,7 @@ export function createManagementServer({ dshWeb, assets, auth, aiConfig, botRunt
       })
       if (url.pathname === '/api/bot-config') return serialize(async () => {
         try {
-          await botRuntimeConfig.save(JSON.parse((await rawBody(request)).toString('utf8')), aiConfig, mcpConfig, !!(await mcpConfig.deepSeekSettings())?.apiKey)
+          await botRuntimeConfig.save(JSON.parse((await rawBody(request)).toString('utf8')), aiConfig, mcpConfig, !!(await mcpConfig.deepSeekSettings())?.apiKey, (await skillLibrary.list()).map(skill => skill.id))
           groupAgent.reset()
           return json(response, 200, { entries: botRuntimeConfig.entries })
         } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'BOT 配置保存失败。' }) }

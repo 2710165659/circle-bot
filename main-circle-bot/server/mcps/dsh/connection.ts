@@ -1,4 +1,4 @@
-import type { MCPEntry } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
+import type { MCPEntry } from '../qqbot-mcp-bridge/MCPConfig.js'
 
 export function dshConnection(entries: MCPEntry[], entry?: MCPEntry) {
   const builtin = entry?.id === 'dsh' && entry.transport === 'builtin'

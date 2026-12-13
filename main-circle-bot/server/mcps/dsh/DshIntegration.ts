@@ -1,7 +1,7 @@
 import { dshConnection } from './connection.js'
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
-import type { MCPConfig, MCPEntry } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
+import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
+import type { MCPConfig, MCPEntry } from '../qqbot-mcp-bridge/MCPConfig.js'
 
 export interface DshSession { sessionId: string; workspaceId: string; path: string }
 interface PendingTask { id: number; scope: string; endpoint: string; session_id: string; request_id: string; result: string | null }

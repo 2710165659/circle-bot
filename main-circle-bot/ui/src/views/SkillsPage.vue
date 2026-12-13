@@ -16,7 +16,7 @@ const input = ref<HTMLInputElement>()
 const busy = ref(false)
 const error = ref('')
 const localError = ref('')
-const formatSize = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+
 
 onMounted(async () => {
   try { skills.value = (await listSkills()).skills }
@@ -63,7 +63,7 @@ async function submit() {
     <section v-if="skills" class="surface-panel divide-y divide-base-300">
       <p v-if="!skills.length" class="p-5 text-sm text-base-content/70">暂无 Skill</p>
       <article v-for="skill in skills" :key="skill.id" class="flex flex-wrap items-center justify-between gap-4 p-5">
-        <div class="min-w-0 flex-1"><h2 class="wrap-anywhere font-semibold">{{ skill.name }}</h2><p class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ skill.filename }} · {{ skill.size < 1024 ? `${skill.size} B` : `${formatSize.format(skill.size / 1024)} KB` }}</p></div>
+        <div class="min-w-0 flex-1"><h2 class="wrap-anywhere font-semibold">{{ skill.name }}</h2><p class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ skill.description || '未提供描述' }}</p></div>
         <div class="flex flex-wrap gap-2"><a class="btn btn-sm btn-ghost" :href="`/api/skills/download?id=${skill.id}`" download>下载</a><button class="btn btn-sm" :disabled="busy" @click="open(skill)">编辑</button><button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(skill, true)">删除</button></div>
       </article>
     </section>

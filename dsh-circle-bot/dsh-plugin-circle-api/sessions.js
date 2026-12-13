@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile, rename, realpath } from 'node:fs/promises'
-import { resolve, join, relative, isAbsolute } from 'node:path'
+import { mkdir, readFile, writeFile, rename, realpath, readdir, lstat } from 'node:fs/promises'
+import { resolve, join, relative, isAbsolute, sep } from 'node:path'
 import { z } from 'zod'
 
 export const sourceSchema = z.strictObject({ appId: z.string().regex(/^[\w-]{1,100}$/), kind: z.enum(['group', 'private']), target: z.string().regex(/^[\w-]{1,200}$/) })
@@ -80,6 +80,28 @@ export class CircleSessions {
     const binding = await this.create({ source, reuse: true })
     const workspace = this.ctx.workspaceRegistry.get(binding.workspaceId)
     if (!workspace?.sessionIds.includes(sessionId) || this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) throw new Error('Session does not belong to the current conversation workspace.')
+  }
+
+  async workspace(input) {
+    const { source, path, content } = z.strictObject({ source: sourceSchema, path: z.string().optional(), content: z.boolean().default(false) }).parse(input)
+    const binding = await this.create({ source, reuse: true })
+    const root = await realpath(binding.path)
+    const target = path ? resolve(root, path) : root
+    const child = relative(root, target)
+    if (child === '..' || child.startsWith('..' + sep) || isAbsolute(child)) throw new Error('Workspace path escapes current conversation.')
+    const canonical = await realpath(target)
+    const resolvedChild = relative(root, canonical)
+    if (resolvedChild === '..' || resolvedChild.startsWith('..' + sep) || isAbsolute(resolvedChild)) throw new Error('Workspace path escapes current conversation.')
+    const stat = await lstat(canonical)
+    if (stat.isSymbolicLink()) throw new Error('Workspace symlinks are not supported.')
+    if (content) {
+      if (!stat.isFile() || stat.size > 1048576) throw new Error('Workspace file is missing or exceeds 1 MB.')
+      const bytes = await readFile(canonical)
+      const binary = bytes.includes(0)
+      return { path: relative(root, canonical).split(sep).join('/'), content: binary ? undefined : bytes.toString('utf8'), data: bytes.toString('base64') }
+    }
+    if (!stat.isDirectory()) throw new Error('Workspace path is not a directory.')
+    return (await readdir(canonical, { withFileTypes: true })).filter(entry => !entry.isSymbolicLink()).map(entry => ({ name: entry.name, path: relative(root, resolve(canonical, entry.name)).split(sep).join('/'), type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other' }))
   }
 
   async interrupt({ sessionId }) {

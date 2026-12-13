@@ -115,7 +115,7 @@ async function discover(entry: McpEntry) {
         </div>
       </header>
       <div v-if="entry.id === 'deepseek' || entry.transport === 'builtin' || entry.catalog?.length" class="mcp-group-tools">
-        <div v-for="tool in (entry.id === 'dsh' ? dshTools : entry.id === 'deepseek' ? deepSeekToolDescriptions : entry.transport === 'builtin' ? tools : entry.catalog)" :key="tool.name" class="mcp-tool"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
+        <div v-for="tool in (entry.id === 'dsh' ? dshTools : entry.id === 'deepseek' ? deepSeekToolDescriptions : entry.id === 'qq' ? tools : entry.catalog)" :key="tool.name" class="mcp-tool"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
       </div>
       <p v-else class="p-5 text-sm text-base-content/70">{{ entry.catalog ? '该服务未提供工具。' : '点击「发现工具」查看该服务的工具列表。' }}</p>
     </article>

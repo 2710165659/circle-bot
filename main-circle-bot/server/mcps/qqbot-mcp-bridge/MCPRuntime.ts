@@ -1,5 +1,6 @@
-import { dshConnection } from '../../dsh/connection.js'
-import type { DshIntegration } from '../../dsh/DshIntegration.js'
+import { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
+import { dshConnection } from '../dsh/connection.js'
+import type { DshIntegration } from '../dsh/DshIntegration.js'
 import { createHash } from 'node:crypto'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -16,6 +17,7 @@ import { mcpToolKey } from './MCPConfig.js'
 import type { MCPEntry } from './MCPConfig.js'
 import { historyImageToolName } from './tools.js'
 import { callDeepSeek, deepSeekTools } from '../ds-api-mcp/tools.js'
+import { workspaceTools, workspaceListSchema, workspaceReadSchema } from '../../../shared/workspaceTools.js'
 
 export async function connectRemote(entry: MCPEntry) {
   const client = new Client({ name: 'circle-bot', version: '1.0.0' })
@@ -69,8 +71,8 @@ export class MCPRuntime {
   constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration) {}
 
   async tools(signal: AbortSignal): Promise<AgentTool[]> {
-    const entries = structuredClone(this.entries).filter(entry => entry.transport === 'builtin'
-      ? ['qq', 'deepseek'].includes(entry.id) || entry.id === 'dsh' && !!entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))
+    const entries = this.entries.map(entry => ({ ...entry, catalog: entry.catalog?.map(({ name, description }) => ({ name, description })) })).filter(entry => entry.transport === 'builtin'
+      ? entry.id === 'qq' || entry.id === 'deepseek' || ['dsh', 'workspace'].includes(entry.id) && !!entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))
       : entry.enabled && (this.allowed(mcpToolKey(entry.id)) || entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))))
     const tools: AgentTool[] = []
     this.error = null
@@ -103,15 +105,18 @@ export class MCPRuntime {
           let server: Server | undefined
           let client: Client
           if (entry.transport === 'builtin' && entry.id !== 'dsh') {
-            server = new Server({ name: 'qq', version: '1.0.0' }, { capabilities: { tools: {} } })
-            const definitions = this.bridge.definitions()
+            server = new Server({ name: entry.id, version: '1.0.0' }, { capabilities: { tools: {} } })
+            const definitions = entry.id === 'qq' ? this.bridge.definitions().filter(tool => !tool.name.startsWith('workspace_')) : workspaceTools
             server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: definitions.map(tool => ({ name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.schema) as Tool['inputSchema'] })) }))
             server.setRequestHandler(CallToolRequestSchema, async (request, { signal: callSignal }) => {
               try {
                 const { name, arguments: args } = request.params
                 if (!this.allowed(mcpToolKey(entry.id, name))) throw new Error('当前会话未启用此工具。')
                 if (name === historyImageToolName && !this.multimodal) throw new Error('查看图片需要启用模型的多模态。')
-                const result = await this.bridge.call(name, args ?? {}, callSignal)
+              const workspace = new WorkspaceIntegration({ entries: this.entries })
+                const result = entry.id === 'workspace'
+                  ? name === 'workspace_list' ? await workspace.list(this.bridge.permission.scope, workspaceListSchema.parse(args ?? {}).path) : await workspace.read(this.bridge.permission.scope, workspaceReadSchema.parse(args ?? {}).path)
+                  : await this.bridge.call(name, args ?? {}, callSignal)
                 if ('type' in result && result.type === 'image') return { content: [{ type: 'text', text: addResultTime('{}') }, result] }
                 return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }] }
               } catch (error) {

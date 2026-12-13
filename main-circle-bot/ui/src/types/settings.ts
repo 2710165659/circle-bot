@@ -9,4 +9,4 @@ export interface McpEntry {
   hasHeaders?: boolean
   catalog?: Tool[]
 }
-export interface Skill { id: string; name: string; filename: string; size: number }
+export interface Skill { description?: string; id: string; name: string; filename: string; size: number }
