@@ -37,7 +37,7 @@ const skillLibrary = new SkillLibrary()
 const aiConfig = new AIConfig()
 await aiConfig.load()
 const botRuntimeConfig = new BotRuntimeConfig()
-await botRuntimeConfig.load(aiConfig, mcpConfig, skillLibrary)
+await botRuntimeConfig.load(aiConfig, skillLibrary)
 const updates = new LiveUpdates()
 const groupAgent = new GroupAgent(scope => updates.publish(scope, 'trajectory'), new ModelContextStore(store.db))
 

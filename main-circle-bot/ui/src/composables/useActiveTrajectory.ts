@@ -29,11 +29,12 @@ export function useActiveTrajectory(selected: Ref<ConversationContact | undefine
         const result = await request<{ entries: TrajectoryContextEntry[] }>(`/api/trajectory?${query}`)
         if (!active) return
         const element = log.value
-        const atBottom = !element || !entries.value?.length || element.scrollHeight - element.scrollTop - element.clientHeight < 48
+        const first = !entries.value?.length
+        const atBottom = element && element.scrollHeight - element.scrollTop - element.clientHeight < 48
         entries.value = result.entries
         error.value = ''
         await nextTick()
-        if (active && atBottom && log.value) log.value.scrollTop = log.value.scrollHeight
+        if (active && log.value && (first || atBottom)) log.value.scrollTop = first ? 0 : log.value.scrollHeight
       } catch (cause) {
         if (active) error.value = errorText(cause)
       }

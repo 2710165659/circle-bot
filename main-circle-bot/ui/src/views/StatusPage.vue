@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { ManagementStatus } from '../../../shared/ManagementStatus.js'
+import type { ManagementOverview } from '../../../shared/ManagementStatus.js'
+import StatusOverview from '../components/StatusOverview.vue'
+import NavIcon from '../components/NavIcon.vue'
 import { errorText, request } from '../api/request.js'
 
-const props = defineProps<{ status?: ManagementStatus; avatar?: string; loading: boolean; error: string }>()
+const props = defineProps<{ status?: ManagementOverview; avatar?: string; loading: boolean; error: string }>()
 const emit = defineEmits<{ refresh: []; changed: []; failure: [message: string] }>()
 const gatewayLabels = { connecting: '连接中', connected: '已连接', reconnecting: '重连中', unavailable: '无法连接', stopped: '未启用' }
 const webhookLabels = { waiting: '等待平台回调', verified: '回调已验证', receiving: '已收到回调', disabled: '未启用' }
 const checked = computed(() => {
   const time = Date.parse(props.status?.checkedAt ?? '')
   return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN', { hour12: false }) : '—'
+})
+const connection = computed(() => {
+  const status = props.status
+  if (!status?.appId) return props.loading && !status ? '查询中' : '未登录'
+  if (!status.account) return '查询失败'
+  if (status.gateway !== 'stopped') return gatewayLabels[status.gateway]
+  return status.webhook === 'disabled' ? '已登录' : webhookLabels[status.webhook]
 })
 const dialog = ref<HTMLDialogElement>()
 const appId = ref('')
@@ -44,38 +53,34 @@ async function logout() {
 
 <template>
   <p v-if="error || status?.error" class="alert alert-error alert-soft mb-4" role="alert">{{ error || status?.error }}</p>
-  <div class="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
-    <section class="card border border-base-300 bg-base-100">
-      <div class="card-body gap-4 p-5 sm:p-6">
-        <div class="flex items-center justify-between gap-3">
-          <h2 class="card-title">机器人账号</h2>
-          <span v-if="!status?.account" class="text-sm text-base-content/70" role="status">{{ !status && loading ? '正在查询' : status?.appId ? '查询失败' : '未登录' }}</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-4">
-          <div class="avatar" :class="{ 'avatar-placeholder': !avatar }"><div class="w-15 rounded-full bg-base-300 text-xl"><img v-if="avatar" :src="avatar" alt="机器人头像"><span v-else>QQ</span></div></div>
-          <div class="min-w-0 flex-1">
-            <strong class="block break-words text-lg">{{ status?.account?.username || (status?.appId ? '暂无账号资料' : '请添加 QQ 机器人') }}</strong>
-            <p class="text-sm text-base-content/65">{{ status?.account?.bot ? 'QQ 机器人' : 'QQ 开放平台' }}</p>
-          </div>
-          <button v-if="status && !status.appId" class="btn btn-primary btn-sm" :disabled="busy || loading" @click="add">添加机器人</button>
-          <button v-else-if="status?.appId" class="btn btn-sm" :disabled="busy" @click="logout">退出机器人</button>
-        </div>
-        <dl v-if="status?.appId || status?.account?.id" class="divide-y divide-base-300 border-y border-base-300 text-sm">
-          <div v-if="status?.appId" class="flex justify-between gap-3 py-2"><dt>AppID</dt><dd class="min-w-0 break-all text-right font-mono">{{ status.appId }}</dd></div>
-          <div v-if="status?.account?.id" class="flex justify-between gap-3 py-2"><dt class="shrink-0">用户 ID</dt><dd class="min-w-0 break-all text-right font-mono">{{ status.account.id }}</dd></div>
-        </dl>
+  <Teleport defer to="#page-actions">
+    <button class="btn btn-ghost btn-sm" title="刷新状态" aria-label="刷新状态" :disabled="loading || busy" @click="emit('refresh')">
+      <NavIcon name="refresh" /><span class="hidden sm:inline">刷新状态</span>
+    </button>
+    <button v-if="status?.appId" class="btn btn-ghost btn-sm text-error" title="退出机器人" aria-label="退出机器人" :disabled="busy" @click="logout">
+      <NavIcon name="logout" /><span class="hidden sm:inline">退出机器人</span>
+    </button>
+    <button v-else-if="status" class="btn btn-primary btn-sm" :disabled="busy || loading" @click="add">添加机器人</button>
+    <span class="h-5 border-l border-base-300" aria-hidden="true"></span>
+  </Teleport>
+  <div class="grid gap-5">
+    <section class="surface-panel account-panel">
+      <div class="grid size-16 shrink-0 place-items-center overflow-hidden rounded-full bg-blue-100 text-primary">
+        <img v-if="avatar" :src="avatar" alt="" class="size-full object-cover"><NavIcon v-else name="logo" class="size-9" />
       </div>
-    </section>
-    <section class="card border border-base-300 bg-base-100">
-      <div class="card-body p-5 sm:p-6">
-        <div class="mb-2 flex items-center justify-between gap-3"><h2 class="card-title">消息接入</h2><button class="btn btn-sm" :disabled="loading" @click="emit('refresh')">刷新状态</button></div>
-        <dl class="divide-y divide-base-300 text-sm">
-          <div class="flex items-center justify-between py-2"><dt>WebSocket</dt><dd>{{ status ? gatewayLabels[status.gateway] : '—' }}</dd></div>
-          <div class="flex items-center justify-between py-2"><dt>Webhook</dt><dd>{{ status ? webhookLabels[status.webhook] : '—' }}</dd></div>
-          <div class="flex items-center justify-between py-2"><dt>账号查询时间</dt><dd>{{ checked }}</dd></div>
-        </dl>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 class="wrap-anywhere text-xl font-semibold">{{ status?.account?.username || (status?.appId ? '暂无账号资料' : 'QQ 机器人') }}</h2>
+          <span class="connection" :class="{ online: status?.account && !['unavailable', 'reconnecting', 'connecting'].includes(status.gateway) }">{{ connection }}</span>
+        </div>
+        <div v-if="status?.appId" class="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm text-base-content/70">
+          <span>AppID　{{ status.appId }}</span><span v-if="status.account?.id" class="break-all">用户 ID　{{ status.account.id }}</span>
+        </div>
+        <p v-else-if="status" class="mt-1 text-sm text-base-content/65">添加机器人后即可接收消息。</p>
       </div>
+      <p v-if="status?.checkedAt" class="text-xs text-base-content/65">上次查询　{{ checked }}</p>
     </section>
+    <StatusOverview v-if="status" :status="status" />
   </div>
   <dialog ref="dialog" class="modal" aria-labelledby="bot-dialog-title" @close="secret = ''" @cancel="busy && $event.preventDefault()">
     <form class="modal-box" @submit.prevent="save">
@@ -90,3 +95,11 @@ async function logout() {
   </dialog>
 </template>
 
+
+<style scoped>
+.account-panel { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; padding: clamp(1.25rem, 3vw, 2.25rem); background: linear-gradient(115deg, #fff 35%, #e9f1ff); }
+.connection { display: flex; align-items: center; gap: .4rem; border-radius: 2rem; padding: .25rem .65rem; font-size: .75rem; background: #eff3f9; color: #536680; }
+.connection::before { content: ''; width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; }
+.online { background: #e0f6ed; color: #197154; }
+@media (width < 45rem) { .account-panel > p { flex-basis: 100%; } }
+</style>

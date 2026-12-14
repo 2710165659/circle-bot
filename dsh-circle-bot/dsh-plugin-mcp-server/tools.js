@@ -6,10 +6,11 @@ const image = z.strictObject({
   name: z.string().optional()
 })
 const prompt = z.string().refine(value => value.trim().length > 0, 'Prompt must contain non-whitespace text.')
-const key = z.string().min(1)
+const key = z.string().min(1).max(500)
 const waitMs = z.number().int().min(0).max(300000)
 
 const sessionId = z.string().min(1).optional().describe('Target DSH session ID. Circle Bot supplies the current conversation session when omitted.')
+const sendSessionId = z.string().min(1).optional().describe('Omit for a fresh session. Pass a previous sessionId only to continue that task in this workspace.')
 const source = z.strictObject({ appId: z.string().regex(/^[\w-]{1,100}$/), kind: z.enum(['group', 'private']), target: z.string().regex(/^[\w-]{1,200}$/) })
 
 const definitions = {
@@ -24,8 +25,8 @@ const definitions = {
     readOnly: true
   },
   dsh_send: {
-    description: 'Submit one task asynchronously. Circle Bot automatically provides a system completion event with status and results. Do not poll status/history to await completion; use them only for explicit progress inquiries or detailed history. Reuse the same idempotencyKey only when retrying the same task.',
-    schema: z.strictObject({ source: source.optional(), sessionId, prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']).default('queue'), images: z.array(image).optional() }),
+    description: 'Submit one task asynchronously in a new session unless sessionId is explicitly provided. Circle Bot automatically provides a system completion event with status and results. Do not poll status/history to await completion; use them only for explicit progress inquiries or detailed history. Reuse the same idempotencyKey only when retrying the same task.',
+    schema: z.strictObject({ source: source.optional(), sessionId: sendSessionId, prompt, idempotencyKey: key, mode: z.enum(['queue', 'steer']).default('queue'), images: z.array(image).optional() }),
     readOnly: false
   },
   dsh_status: {
@@ -44,8 +45,8 @@ const definitions = {
     readOnly: false
   },
   dsh_send_batch: {
-    description: 'Submit prompts in order as queued work. Retry with the same idempotencyKey and identical prompts after partial failure; accepted items are deduplicated by DSH.',
-    schema: z.strictObject({ source: source.optional(), sessionId, prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
+    description: 'Queue all prompts in one new session unless sessionId is explicitly provided. Retry with the same idempotencyKey and identical prompts after partial failure; accepted items are deduplicated by DSH.',
+    schema: z.strictObject({ source: source.optional(), sessionId: sendSessionId, prompts: z.array(prompt).min(1).max(100), idempotencyKey: key }),
     readOnly: false
   }
 }

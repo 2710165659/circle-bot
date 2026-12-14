@@ -1,18 +1,29 @@
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { installApiAuth } from './auth.js'
+import { installApiAuth, tokenValidator } from './auth.js'
 import { CircleSessions } from './sessions.js'
 import { registerApi } from './routes.js'
 
-export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry', 'connection']
+export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry']
 export const Config = z.object({ token: z.string().default(''), home: z.string().default('') })
 
 export function apply(ctx, config) {
   const token = config.token || process.env.CIRCLE_DSH_API_TOKEN
   if (!token?.trim()) throw new Error('Configure CIRCLE_DSH_API_TOKEN before enabling the Circle API plugin.')
+  const valid = tokenValidator(token)
+  const authorize = ({ headers }) => valid(headers) ? 'anonymous' : 'deny'
+  function browserEntry() {
+    const entries = []
+    ctx.emit(ctx.webServer, 'webserver/entry-url', ctx.webServer.getOrigin() + '/', entries)
+    const entry = entries.find(item => item.open)
+    if (!entry) throw new Error('DSH Web 启动入口不可用。')
+    return { url: entry.url }
+  }
   const sessions = new CircleSessions(ctx, config.home || process.env.DSH_HOME)
   class CircleSessionService extends Service {
     constructor() { super(ctx, 'circleSessions') }
+    authorize(request) { return authorize(request) }
+    ensureWorkspace(source) { return sessions.ensureWorkspace(source) }
     create(args) { return sessions.create(args) }
     list(args, signal) { return sessions.list(args, signal) }
     workspace(args) { return sessions.workspace(args) }
@@ -21,7 +32,7 @@ export function apply(ctx, config) {
   }
   ctx.effect(() => {
     const restoreAuth = installApiAuth(ctx.webServer.server, token)
-    const disposeRoutes = registerApi(ctx.webServer, sessions, ctx.connection)
+    const disposeRoutes = registerApi(ctx.webServer, sessions, authorize, browserEntry)
     return () => { disposeRoutes(); restoreAuth() }
   })
   ctx.plugin(CircleSessionService)

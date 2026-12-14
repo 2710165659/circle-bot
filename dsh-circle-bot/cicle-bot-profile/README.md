@@ -3,9 +3,7 @@
 以 Web 界面为底的精简档案：保留 `dsh-base` + `dsh-web-app` 两层里的全部 Web 插件，
 关闭内置的四种模式，只留一个精简模式 `lean`，权限固定为「完全放开」。
 
-本目录原本是运行中那份档案的本地副本，现已重命名为 `cicle-bot-profile` 并复制到 `$DSH_HOME/profiles/cicle-bot-profile`。
-DSH 的启动器只认 `$DSH_HOME/profiles/<名字>` 下的档案目录，并且 `--profile` 只接受名字、
-不接受路径，所以要让这份副本真正跑起来，需要把目录放到 `$DSH_HOME/profiles/cicle-bot-profile`。
+仓库启动脚本将档案复制到 `$DSH_HOME/profiles/cicle-bot-profile`，再按档案名启动。
 
 ## 与 web 档案的差别
 
@@ -31,18 +29,11 @@ DSH 的启动器只认 `$DSH_HOME/profiles/<名字>` 下的档案目录，并且
 
 ## 启动
 
-档案名是 `cicle-bot-profile`，用 DSH 启动器按名字启动即可：
+在仓库根目录执行 `./start.ps1`。脚本使用 `dsh-circle-bot` 中锁定的 `@deepseek-ai/dsh@0.3.0-rc.2`，并注册 Circle API、MCP、网页、模型和 Skill 五个本地插件。管理台右上角的 DSH 入口通过本地代理打开网页。
 
-```powershell
-dsh --profile cicle-bot-profile --port 47999
-```
+## 模型与 Skill
 
-注意要用 Desktop 安装自带的那份 `dsh`（应用目录下 `resources/runtime/cli/bin` 里的），
-PATH 里的 npm 版是旧版本，会用旧模板初始化档案。
-
-## Circle Bot API 与 MCP
-
-档案包含 `@local/dsh-plugin-circle-api`、`@local/dsh-plugin-mcp-server`、`@local/dsh-plugin-circle-web` 和 `@local/dsh-plugin-circle-model`。从仓库根目录使用 `start.ps1` 安装本地插件并启动；启动前设置 `CIRCLE_DSH_API_TOKEN`。所有 HTTP 与 WebSocket 接口要求 Bearer 请求头。
+DSH 会话默认加载当前工作区 `skills` 目录中的 Skill。设置的「Skill」页可查看全局目录，也可按工作区查看合并后的可用项。
 
 模型从 Circle Bot 管理端自动同步，在 DSH 设置的「模型」页面分配默认模型与群聊 / 私聊覆盖。原模型页、登录引导、账号与意见反馈入口、Agent 预设界面已移除。
 

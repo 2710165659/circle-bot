@@ -7,14 +7,14 @@ import StatusPage from './views/StatusPage.vue'
 import MessagesPage from './views/MessagesPage.vue'
 import SkillsPage from './views/SkillsPage.vue'
 import BotConfigsPage from './views/BotConfigsPage.vue'
-import type { ManagementStatus } from '../../shared/ManagementStatus.js'
+import type { ManagementOverview } from '../../shared/ManagementStatus.js'
 import { cachedAvatar } from './utils/avatarCache.js'
 import { errorText, request } from './api/request.js'
 import { currentPage } from './router/navigation.js'
 
 const page = ref(currentPage())
 const drawer = ref(false)
-const status = ref<ManagementStatus>()
+const status = ref<ManagementOverview>()
 const avatar = ref<string>()
 const loading = ref(false)
 const statusError = ref('')
@@ -43,7 +43,7 @@ async function loadStatus(force = false) {
   const id = ++statusRequest
   loading.value = true
   try {
-    const current = await request<ManagementStatus>(`/api/status${force ? '?refresh=1' : ''}`)
+    const current = await request<ManagementOverview>(`/api/status${force ? '?refresh=1' : ''}`)
     if (id !== statusRequest) return
     if (current.account?.id !== status.value?.account?.id) avatar.value = undefined
     status.value = current
@@ -69,6 +69,7 @@ async function login() {
     localStorage.setItem('management-token', result.token)
     password.value = ''
     await checkAuth()
+    if (authenticated.value && !mustChange.value) await loadStatus(true)
   } catch (error) { passwordError.value = errorText(error) }
 }
 async function changePassword() {
@@ -78,6 +79,7 @@ async function changePassword() {
     const result = await request<{ token: string }>('/api/password', { currentPassword: password.value, newPassword: newPassword.value })
     localStorage.setItem('management-token', result.token)
     password.value = ''; newPassword.value = ''; mustChange.value = false; passwordMode.value = false
+    await loadStatus(true)
   } catch (error) { passwordError.value = errorText(error) }
   finally { changingPassword.value = false }
 }
@@ -113,7 +115,6 @@ onUnmounted(() => {
     <ModelPage v-else-if="page === 'ai'" @failure="showFailure" />
     <McpPage v-else-if="page === 'mcp'" />
     <SkillsPage v-else-if="page === 'skill'" />
-    <BotConfigsPage v-else-if="page === 'bots'" />
     <BotConfigsPage v-else />
   </ConsoleLayout>
   <main v-else class="grid min-h-dvh place-items-center bg-base-200 p-4">

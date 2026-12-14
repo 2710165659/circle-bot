@@ -4,7 +4,7 @@ import { dshTools } from '../../../shared/dshTools.js'
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
 import { builtInTools, deepSeekSettings, discoverMcp, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
-import FloatingAdd from '../components/FloatingAdd.vue'
+import PageAdd from '../components/PageAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import type { McpEntry, Tool } from '../types/settings.js'
 
@@ -120,7 +120,7 @@ async function discover(entry: McpEntry) {
       <p v-else class="p-5 text-sm text-base-content/70">{{ entry.catalog ? '该服务未提供工具。' : '点击「发现工具」查看该服务的工具列表。' }}</p>
     </article>
     </div>
-    <FloatingAdd label="添加 MCP" :disabled="!entries || busy" @click="open()" />
+    <PageAdd label="添加 MCP" :disabled="!entries || busy" @click="open()" />
   </SettingsPage>
   <dialog ref="dialog" class="modal" aria-labelledby="mcp-dialog-title" @cancel="busy && $event.preventDefault()">
     <form v-if="draft" class="modal-box" @submit.prevent="submit">

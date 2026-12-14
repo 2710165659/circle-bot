@@ -1,193 +1,132 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import type { ConversationContact } from '../../../shared/ConversationContact.js'
-import { contactDisplayName } from '../../../shared/ConversationContact.js'
-import { defaultPrompts } from '../../../shared/defaultPrompts.js'
-import { errorText, request } from '../api/request.js'
-import { conversationContacts } from '../api/settings.js'
-import ContactAvatar from '../components/groups/ContactAvatar.vue'
-import SettingsPage from '../components/SettingsPage.vue'
-import FloatingAdd from '../components/FloatingAdd.vue'
+import { nextTick, onMounted, ref, toRaw } from 'vue'
 import type { BotEntry } from '../../../server/custom-agent/BotConfig.js'
-import { defaultMessageTrigger, messageTriggerError, messageTriggerOptions } from '../../../shared/MessageTrigger.js'
-import MessageTriggerFields from '../components/bots/MessageTriggerFields.vue'
+import { messageTriggerError } from '../../../shared/MessageTrigger.js'
+import { errorText, request } from '../api/request.js'
+import SettingsPage from '../components/SettingsPage.vue'
+import PageAdd from '../components/PageAdd.vue'
+import NavIcon from '../components/NavIcon.vue'
+import ConfigEditor from '../components/bots/ConfigEditor.vue'
+import { assignConfig, configFields, fieldNames, newConfig, type ConfigCatalog, type ConfigField } from '../components/bots/configFields.js'
 
-interface ModelEntry { id: string; name: string; model: string; hasApiKey: boolean }
-interface ToolEntry { id: string; name: string; description?: string }
-interface SkillEntry { id: string; name: string; filename: string; description?: string }
-const entries = ref<BotEntry[]>([])
-const models = ref<ModelEntry[]>([])
-const tools = ref<ToolEntry[]>([])
-const skills = ref<SkillEntry[]>([])
-const contacts = ref<ConversationContact[]>([])
-const loading = ref(true)
+const catalog = ref<ConfigCatalog>()
 const busy = ref(false)
-const pendingToggle = ref<string>()
 const error = ref('')
 const localError = ref('')
 const dialog = ref<HTMLDialogElement>()
-const deleteDialog = ref<HTMLDialogElement>()
 const draft = ref<BotEntry>()
-const deleteTarget = ref<BotEntry>()
-const search = ref('')
-const kindFilter = ref<'group' | 'private'>('group')
-const allToolsSelected = computed(() => tools.value.length > 0 && tools.value.every(tool => draft.value?.tools.includes(tool.id)))
-const skillNames = (entry: BotEntry) => entry.skills.map(id => skills.value.find(skill => skill.id === id)?.name ?? id)
-const visibleContacts = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase()
-  return contacts.value.filter(contact => contact.kind === kindFilter.value && (!query || `${contactDisplayName(contact)} ${contact.id}`.toLocaleLowerCase().includes(query)))
+const field = ref<ConfigField>('create')
+
+onMounted(async () => {
+  try { catalog.value = await request<ConfigCatalog>('/api/bot-config') }
+  catch (cause) { error.value = errorText(cause) }
 })
-const selectedContacts = (entry: BotEntry) => contacts.value.filter(contact => (contact.kind === 'group' ? entry.groups : entry.people).includes(contact.id))
-const toolNames = (entry: BotEntry) => entry.tools.map(id => tools.value.find(tool => tool.id === id)?.name ?? id)
-const shortened = (items: string[], limit: number) => items.length > limit ? `${items.slice(0, limit).join('、')} 等 ${items.length} 项` : items.join('、') || '未设置'
-
-async function load() {
-  loading.value = true
-  try {
-    const [result, directory, skillResult] = await Promise.all([request<{ entries: BotEntry[]; models: ModelEntry[]; tools: ToolEntry[] }>('/api/bot-config'), conversationContacts(), request<{ skills: SkillEntry[] }>('/api/skills')])
-    entries.value = result.entries; models.value = result.models; tools.value = result.tools; contacts.value = directory.contacts; skills.value = skillResult.skills
-  } catch (cause) { error.value = errorText(cause) }
-  finally { loading.value = false }
-}
-onMounted(load)
-
-function open(entry?: BotEntry) {
-  draft.value = entry ? { ...entry, trigger: { ...entry.trigger }, groups: [...entry.groups], people: [...entry.people], tools: [...entry.tools], skills: [...entry.skills], commands: [...entry.commands] }
-    : { id: crypto.randomUUID(), name: '', enabled: true, builtin: false, kind: 'custom', groups: [], people: [], prompt: '', modelId: models.value[0]?.id ?? null, tools: tools.value.filter(tool => tool.id.startsWith('mcp:qq/')).map(tool => tool.id), skills: [], commands: [], trigger: defaultMessageTrigger() }
-  localError.value = ''; dialog.value?.showModal()
-}
-function isSelected(contact: ConversationContact) { return !!draft.value && (contact.kind === 'group' ? draft.value.groups : draft.value.people).includes(contact.id) }
-function toggleContact(contact: ConversationContact) {
-  if (!draft.value) return
-  const list = contact.kind === 'group' ? draft.value.groups : draft.value.people
-  const index = list.indexOf(contact.id)
-  if (index >= 0) list.splice(index, 1)
-  else list.push(contact.id)
-}
-function toggleTool(id: string) {
-  if (!draft.value) return
-  const index = draft.value.tools.indexOf(id)
-  if (index >= 0) draft.value.tools.splice(index, 1)
-  else draft.value.tools.push(id)
-}
-function toggleAllTools() {
-  if (!draft.value) return
-  draft.value.tools = allToolsSelected.value ? [] : tools.value.map(tool => tool.id)
-}
-function toggleCommand(command: 'new' | 'compact' | 'stop') {
-  if (!draft.value) return
-  const index = draft.value.commands.indexOf(command)
-  if (index >= 0) draft.value.commands.splice(index, 1)
-  else draft.value.commands.push(command)
-}
-function restorePrompt() {
-  if (!draft.value) return
-  draft.value.prompt = defaultPrompts[draft.value.kind === 'custom' ? kindFilter.value : draft.value.kind]
-}
-function askRemove(entry: BotEntry) {
-  deleteTarget.value = entry
+async function open(key: ConfigField, entry?: BotEntry) {
+  if (!catalog.value || busy.value) return
+  field.value = key
+  draft.value = entry ? structuredClone(toRaw(entry)) : newConfig(catalog.value)
   localError.value = ''
-  deleteDialog.value?.showModal()
+  await nextTick()
+  dialog.value?.showModal()
 }
-async function save() {
-  if (!draft.value || busy.value || pendingToggle.value) return
+async function persist(entries: BotEntry[]) {
+  if (!catalog.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  localError.value = ''
+  try {
+    const result = await request<{ entries: BotEntry[] }>('/api/bot-config', { version: 1, entries })
+    catalog.value.entries = result.entries
+    dialog.value?.close()
+  } catch (cause) {
+    if (dialog.value?.open) localError.value = errorText(cause)
+    else error.value = errorText(cause)
+  } finally { busy.value = false }
+}
+function save() {
+  if (!draft.value || !catalog.value) return
   localError.value = messageTriggerError(draft.value.trigger)
   if (localError.value) return
-  busy.value = true; localError.value = ''
-  try {
-    const existing = entries.value.some(entry => entry.id === draft.value!.id)
-    const next = (existing ? entries.value.map(entry => entry.id === draft.value!.id ? draft.value! : { ...entry, groups: [...entry.groups], people: [...entry.people] }) : [...entries.value, draft.value]).map(entry => {
-      if (entry.id === draft.value!.id || entry.builtin) return entry
-      return { ...entry, groups: entry.groups.filter(id => !draft.value!.groups.includes(id)), people: entry.people.filter(id => !draft.value!.people.includes(id)) }
-    })
-    const result = await request<{ entries: BotEntry[] }>('/api/bot-config', { version: 1, entries: next })
-    entries.value = result.entries; dialog.value?.close()
-  } catch (cause) { localError.value = errorText(cause) }
-  finally { busy.value = false }
+  const { entries } = catalog.value
+  const current = draft.value
+  return persist(field.value === 'remove' ? entries.filter(item => item.id !== current.id) : assignConfig(entries, current))
 }
-async function toggleEnabled(entry: BotEntry) {
-  if (pendingToggle.value || busy.value) return
-  pendingToggle.value = entry.id; error.value = ''
-  try {
-    const result = await request<{ entries: BotEntry[] }>('/api/bot-config', { version: 1, entries: entries.value.map(item => item.id === entry.id ? { ...item, enabled: !item.enabled } : item) })
-    const updated = result.entries.find(item => item.id === entry.id)
-    if (updated) entry.enabled = updated.enabled
-  } catch (cause) { error.value = errorText(cause) }
-  finally { pendingToggle.value = undefined }
+function toggle(entry: BotEntry) {
+  if (!catalog.value) return
+  if (!entry.enabled && !entry.modelId) return open('model', { ...entry, enabled: true })
+  return persist(catalog.value.entries.map(item => item === entry ? { ...entry, enabled: !entry.enabled } : item))
 }
-async function remove() {
-  if (!deleteTarget.value || deleteTarget.value.builtin || busy.value || pendingToggle.value) return
-  busy.value = true; localError.value = ''
-  try {
-    const result = await request<{ entries: BotEntry[] }>('/api/bot-config', { version: 1, entries: entries.value.filter(item => item.id !== deleteTarget.value!.id) })
-    entries.value = result.entries; deleteDialog.value?.close()
-  } catch (cause) { localError.value = errorText(cause) }
-  finally { busy.value = false }
-}
-function modelLabel(model: ModelEntry) { return model.name.trim() ? `${model.name}（${model.model}）` : model.model }
-function modelName(id: string | null) { const item = models.value.find(model => model.id === id); return item ? modelLabel(item) : '未设置' }
 </script>
 
 <template>
-  <SettingsPage :error="error" :loading="loading">
-    <div class="pb-20"><div v-if="entries.length" class="bot-grid">
-      <article v-for="entry in entries" :key="entry.id" class="bot-card">
-        <header class="flex items-start justify-between gap-3 border-b border-base-300 p-4">
-          <div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold">{{ entry.name }}</h2><span v-if="entry.builtin" class="badge badge-primary badge-sm">内置</span></div><p class="mt-1 text-xs text-base-content/65">{{ entry.kind === 'group' ? '兜底群聊' : entry.kind === 'private' ? '兜底私聊' : '自定义配置' }}</p></div>
-          <label class="flex shrink-0 items-center gap-2 text-sm"><input type="checkbox" class="toggle toggle-primary toggle-sm" :checked="entry.enabled" :disabled="pendingToggle === entry.id || busy" :aria-label="`${entry.name}启用`" @change="toggleEnabled(entry)">{{ entry.enabled ? '启用' : '停用' }}</label>
-        </header>
-        <div class="space-y-3 p-4 text-sm">
-          <p class="line-clamp-2"><span class="font-medium">会话</span> · {{ entry.kind !== 'custom' ? '未分配会话使用此兜底' : shortened(selectedContacts(entry).map(contactDisplayName), 4) }}</p>
-          <p class="line-clamp-2"><span class="font-medium">工具</span> · {{ shortened(toolNames(entry), 4) }}</p>
-          <p class="line-clamp-2"><span class="font-medium">Skill</span> · {{ shortened(skillNames(entry), 4) }}</p>
-          <p class="line-clamp-3 whitespace-pre-wrap text-base-content/75"><span class="font-medium text-base-content">提示词</span> · {{ entry.prompt || '未设置' }}</p>
-          <p class="truncate"><span class="font-medium">模型</span> · {{ modelName(entry.modelId) }}</p>
-          <p><span class="font-medium">触发时机</span> · {{ messageTriggerOptions.find(option => option.value === entry.trigger.mode)?.label }}</p>
-          <p><span class="font-medium">全局命令</span> · {{ entry.commands.length ? entry.commands.map(command => `/${command}`).join('、') : '未设置' }}</p>
-        </div>
-        <footer class="flex justify-end gap-2 border-t border-base-300 p-3"><button class="btn btn-sm" :disabled="busy || !!pendingToggle" @click="open(entry)">编辑</button><button v-if="!entry.builtin" class="btn btn-ghost btn-sm text-error" :disabled="busy || !!pendingToggle" @click="askRemove(entry)">删除</button></footer>
-      </article>
-    </div></div>
-    <FloatingAdd label="添加 BOT 配置" :disabled="loading || !models.length || !!pendingToggle" @click="open()" />
-  </SettingsPage>
-  <dialog ref="dialog" class="modal" @cancel="busy && $event.preventDefault()">
-    <form v-if="draft" class="modal-box max-w-2xl" @submit.prevent="save">
-      <h2 class="text-lg font-semibold">{{ entries.some(entry => entry.id === draft?.id) ? '编辑 BOT 配置' : '添加 BOT 配置' }}</h2>
-      <fieldset class="mt-4 grid gap-4" :disabled="busy">
-        <label v-if="!draft.builtin" class="field-label">配置名称<input v-model.trim="draft.name" class="input w-full" required maxlength="100"></label>
-        <label class="field-label">回复模型<select v-model="draft.modelId" class="select w-full" required><option v-for="model in models" :key="model.id" :value="model.id">{{ modelLabel(model) }}</option></select></label>
-        <MessageTriggerFields v-model="draft.trigger" />
-        <label class="field-label"><span class="flex items-center justify-between">提示词<button type="button" class="btn btn-ghost btn-xs" @click="restorePrompt">恢复默认</button></span><textarea v-model="draft.prompt" class="textarea w-full" rows="5" maxlength="32000"></textarea></label>
-        <section><h3 class="mb-2 font-semibold">启用 Skill</h3><p class="mb-3 text-sm text-base-content/65">已选 Skill 会在会话启动时挂载到 DSH 工作区的 skills 目录。运行 Skill 任务时，请使用上方已启用的 DSH 工具提交给 DSH 执行。</p><div v-if="skills.length" class="grid gap-2 sm:grid-cols-2"><label v-for="skill in skills" :key="skill.id" class="flex items-start gap-2 rounded-md bg-base-200/60 p-2.5 text-sm"><input v-model="draft.skills" type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :value="skill.id"><span class="min-w-0"><span class="block truncate font-medium">{{ skill.name }}</span><span class="block line-clamp-2 text-xs text-base-content/65">{{ skill.description || '未提供描述' }}</span></span></label></div><p v-else class="text-sm text-base-content/65">请先在 Skill 页面添加 Skill。</p></section>
-        <section v-if="!draft.builtin"><h3 class="mb-2 font-semibold">生效会话</h3><div class="flex flex-wrap gap-2"><button v-for="option in [{ id: 'group', name: '群聊' }, { id: 'private', name: '私聊' }]" :key="option.id" type="button" class="btn btn-sm rounded-full" :class="kindFilter === option.id ? 'btn-primary' : 'btn-ghost'" @click="kindFilter = option.id as 'group' | 'private'">{{ option.name }}</button><label class="ml-auto"><input v-model="search" class="input input-sm" placeholder="搜索会话"></label></div>
-          <ul class="contact-list mt-3 max-h-48 overflow-auto"><li v-for="contact in visibleContacts" :key="`${contact.kind}:${contact.id}`" class="contact-row"><label class="contact-choice"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="isSelected(contact)" @change="toggleContact(contact)"><ContactAvatar :contact="contact"/><span class="truncate">{{ contactDisplayName(contact) }}</span></label></li></ul>
-        </section>
-        <details class="rounded-lg border border-base-300">
-          <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 font-semibold"><span>可用工具 <span class="font-normal text-base-content/60">{{ draft.tools.length }} / {{ tools.length }}</span></span><span class="text-xs font-normal text-base-content/60">展开</span></summary>
-          <div class="border-t border-base-300 p-3">
-            <div class="mb-3 flex justify-end"><button type="button" class="btn btn-ghost btn-xs" :disabled="!tools.length" @click="toggleAllTools">{{ allToolsSelected ? '取消全选' : '全选' }}</button></div>
-            <div class="grid gap-2 sm:grid-cols-2">
-              <label v-for="tool in tools" :key="tool.id" class="flex min-w-0 items-start gap-2 rounded-md bg-base-200/60 p-2.5 text-sm hover:bg-base-200"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :checked="draft.tools.includes(tool.id)" @change="toggleTool(tool.id)"><span class="min-w-0"><span class="block truncate font-medium">{{ tool.name }}</span><span v-if="tool.description" class="mt-0.5 block line-clamp-2 text-xs leading-5 text-base-content/65">{{ tool.description }}</span></span></label>
-            </div>
+  <SettingsPage :error="error" :loading="!catalog">
+    <PageAdd label="添加会话配置" :disabled="!catalog || busy" @click="open('create')" />
+    <template v-if="catalog">
+      <article v-for="entry in catalog.entries" :key="entry.id" class="surface-panel config-row">
+        <header>
+          <span class="config-icon"><NavIcon :name="entry.kind === 'group' ? 'groups' : entry.kind === 'private' ? 'person' : 'replies'" /></span>
+          <div class="min-w-0 flex-1">
+            <h2 v-if="entry.builtin" class="font-semibold">{{ entry.name }}</h2>
+            <button v-else class="flex max-w-full items-center gap-2 font-semibold hover:text-primary" :disabled="busy" @click="open('name', entry)">
+              <span class="truncate">{{ entry.name }}</span><NavIcon name="edit" class="size-4 text-base-content/50" />
+            </button>
+            <p v-if="entry.builtin" class="mt-1 text-xs text-base-content/65">用于未单独分配的{{ entry.kind === 'group' ? '群聊' : '私聊' }}</p>
+            <button v-else class="mt-1 text-xs text-primary" :disabled="busy" @click="open('contacts', entry)">生效会话 · {{ entry.groups.length }} 群聊 / {{ entry.people.length }} 私聊</button>
           </div>
-        </details>
-        <section><h3 class="mb-2 font-semibold">全局命令（群聊仅@生效）</h3><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('stop')" @change="toggleCommand('stop')">/stop · 停止任务，保留上下文</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('new')" @change="toggleCommand('new')">/new · 开启新对话</label><label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="draft.commands.includes('compact')" @change="toggleCommand('compact')">/compact · 压缩对话</label></div></section>
+          <button v-if="!entry.builtin" class="btn btn-ghost btn-sm text-error" :disabled="busy" @click="open('remove', entry)">删除</button>
+          <button role="switch" :aria-checked="entry.enabled" :aria-label="`${entry.name}启用`" class="flex items-center gap-2 text-sm" :disabled="busy" @click="toggle(entry)">
+            <span :class="entry.enabled ? 'text-primary' : 'text-base-content/60'">{{ entry.enabled ? '已启用' : '已停用' }}</span>
+            <span class="switch-track" aria-hidden="true"></span>
+          </button>
+        </header>
+        <div class="config-fields">
+          <button v-for="item in configFields(entry, catalog)" :key="item.key" :disabled="busy" @click="open(item.key, entry)">
+            <span>{{ item.label }}</span><strong class="truncate">{{ item.value }}</strong><NavIcon name="arrow" />
+          </button>
+        </div>
+      </article>
+    </template>
+  </SettingsPage>
+  <dialog ref="dialog" class="modal" aria-labelledby="config-title" @close="draft = undefined" @cancel="busy && $event.preventDefault()">
+    <form v-if="draft && catalog" class="modal-box" :class="['tools', 'prompt', 'skills', 'contacts'].includes(field) ? 'max-w-2xl' : 'max-w-md'" @submit.prevent="save">
+      <h2 id="config-title" class="mb-5 flex flex-wrap items-center gap-2 text-lg font-semibold">{{ fieldNames[field] }}<span v-if="!['create', 'remove', 'name'].includes(field)" class="truncate text-sm font-normal text-base-content/60">{{ draft.name }}</span></h2>
+      <fieldset class="grid min-w-0 gap-4" :disabled="busy">
+        <ConfigEditor v-model="draft" :field="field" :catalog="catalog" :busy="busy" />
       </fieldset>
-      <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
-      <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn btn-primary" :disabled="busy || !!pendingToggle">保存</button></div>
+      <p v-if="localError" class="mt-3 text-sm text-error" role="alert">{{ localError }}</p>
+      <div class="modal-action">
+        <button type="button" class="btn" :disabled="busy" :autofocus="field === 'remove'" @click="dialog?.close()">取消</button>
+        <button class="btn" :class="field === 'remove' ? 'btn-error' : 'btn-primary'" :disabled="busy || (field === 'model' && draft.enabled && !draft.modelId)">{{ busy ? '保存中…' : field === 'remove' ? '确认删除' : '保存' }}</button>
+      </div>
     </form>
-  </dialog>
-  <dialog ref="deleteDialog" class="modal" @cancel="busy && $event.preventDefault()">
-    <div v-if="deleteTarget" class="modal-box max-w-md">
-      <h2 class="text-lg font-semibold">删除 BOT 配置</h2>
-      <p class="mt-3">删除「{{ deleteTarget.name }}」后，其会话将由对应的兜底配置接管。</p>
-      <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
-      <div class="modal-action"><button class="btn" :disabled="busy" @click="deleteDialog?.close()">取消</button><button class="btn btn-error" :disabled="busy || !!pendingToggle" @click="remove">确认删除</button></div>
-    </div>
   </dialog>
 </template>
 
 <style scoped>
-.bot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
-.bot-card { min-width: 0; overflow: hidden; border: 1px solid #e7e8eb; border-radius: 12px; background: white; }
+.config-row { overflow: hidden; min-width: 0; container-type: inline-size; }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; padding: 1.2rem 1.5rem; border-bottom: 1px solid var(--color-base-300); }
+.config-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; background: #edf3ff; color: var(--color-primary); border-radius: .7rem; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; }
+.switch-track { background: #bcc8d8; border-radius: 1rem; padding: 3px; width: 2.2rem; }
+.switch-track::before { content: ''; display: block; width: .9rem; height: .9rem; border-radius: 50%; background: white; transition: transform 150ms; }
+[aria-checked=true] .switch-track { background: var(--color-primary); }
+[aria-checked=true] .switch-track::before { transform: translateX(.92rem); }
+.config-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #e9eef6; gap: 1px; }
+.config-fields button { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; text-align: left; padding: 1.1rem 1.5rem; gap: .35rem .8rem; background: white; transition: background 150ms; }
+.config-fields button:is(:hover,:focus-visible) { background: #f6f9ff; color: var(--color-primary); outline-offset: -3px; }
+.config-fields span { font-size: .8rem; color: #62728b; }
+.config-fields strong { font-size: .9rem; font-weight: 550; }
+.config-fields svg { grid-area: 1 / 2 / 3; width: 1rem; color: #8496b0; }
+@container (width < 46rem) { .config-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (width < 31rem) {
+  header { padding: 1rem; gap: .5rem; }
+  header > div:has(button) { flex-basis: calc(100% - 4rem); }
+  header button[role=switch] { margin-left: auto; }
+  header button[role=switch] span:first-child { display: none; }
+  .config-fields { grid-template-columns: minmax(0,1fr); }
+  .config-fields button { grid-template-columns: 5rem minmax(0, 1fr) auto; padding: .95rem 1rem; }
+  .config-fields svg { grid-area: auto; }
+  .config-fields strong { text-align: right; }
+}
 </style>

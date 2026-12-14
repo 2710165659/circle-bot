@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { ConversationContact } from '../../../shared/ConversationContact.js'
 import NavIcon from '../components/NavIcon.vue'
 import { errorText } from '../api/request.js'
 import { labelConversation } from '../api/settings.js'
 import ContactAvatar from '../components/groups/ContactAvatar.vue'
 import ChatMessage from '../components/history/ChatMessage.vue'
-import HistoryTrajectory from '../components/history/HistoryTrajectory.vue'
+import ContextInspector from '../components/history/ContextInspector.vue'
 import { useConversationHistory } from '../composables/useConversationHistory.js'
 import { useActiveTrajectory } from '../composables/useActiveTrajectory.js'
 
@@ -18,6 +18,20 @@ const remarkBusy = ref(false)
 const remarkError = ref('')
 const { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier } = useConversationHistory(trajectory)
 const { entries, error: trajectoryError } = useActiveTrajectory(selected, trajectory, log)
+const search = ref('')
+const filtered = computed(() => contacts.value.filter(contact => contact.kind === contactKind.value &&
+  [contact.name, contact.remark, contact.id, contact.lastSender].some(value => value?.toLowerCase().includes(search.value.trim().toLowerCase()))))
+watch(loading, pending => {
+  if (pending || !contacts.value.length) return
+  contactKind.value = contacts.value[0].kind
+  if (matchMedia('(min-width: 640px)').matches) selected.value = contacts.value[0]
+})
+function chooseKind(kind: 'group' | 'private') {
+  if (contactKind.value === kind) return
+  contactKind.value = kind
+  search.value = ''
+  selected.value = matchMedia('(min-width: 640px)').matches ? filtered.value[0] : undefined
+}
 let chatScroll: { kind: string; id: string; top?: number } | undefined
 const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 function startRemark(contact: ConversationContact) { editingContact.value = contact; remarkValue.value = contact.remark ?? ''; remarkError.value = '' }
@@ -70,18 +84,21 @@ async function switchView() {
     <aside class="chat-sidebar" aria-label="会话列表">
       <p v-if="contactsError" class="p-4 text-sm text-error" role="alert">{{ contactsError }}</p>
       <p v-else-if="!contacts.length" class="p-5 text-sm text-base-content/70">{{ loading ? '正在加载会话…' : '暂无会话记录' }}</p>
-      <div v-if="contacts.length" class="flex gap-2 px-3 pt-3">
-        <button v-for="option in [{ kind: 'group', label: '群聊' }, { kind: 'private', label: '私聊' }] as const" :key="option.kind" type="button" class="btn btn-sm rounded-full" :class="contactKind === option.kind ? 'btn-primary' : 'btn-ghost'" :aria-pressed="contactKind === option.kind" @click="contactKind = option.kind">{{ option.label }}</button>
+      <div v-if="contacts.length" class="grid gap-3 border-b border-base-300 p-3">
+        <div class="segmented">
+          <button v-for="option in [{ kind: 'group', label: '群聊' }, { kind: 'private', label: '私聊' }] as const" :key="option.kind" :aria-pressed="contactKind === option.kind" @click="chooseKind(option.kind)">{{ option.label }}</button>
+        </div>
+        <label class="input input-sm w-full border-0 bg-base-200"><NavIcon name="search" class="size-4 text-base-content/55" /><input v-model="search" type="search" aria-label="搜索会话" placeholder="搜索会话"></label>
       </div>
+      <p v-if="contacts.length && !filtered.length" class="p-4 text-sm text-base-content/60">{{ search ? '没有匹配项' : '暂无会话' }}</p>
       <ul v-if="contacts.length" class="min-h-0 flex-1 overflow-y-auto p-2">
-        <li v-for="contact in contacts.filter(item => item.kind === contactKind)" :key="`${contact.kind}:${contact.id}`">
+        <li v-for="contact in filtered" :key="`${contact.kind}:${contact.id}`">
           <button type="button" class="chat-contact" :aria-pressed="selected?.kind === contact.kind && selected.id === contact.id" @click="selected = contact" @dblclick.stop="openRemark(contact)">
             <ContactAvatar :contact="{ ...contact, name: displayName(contact) }" />
             <span class="min-w-0">
               <strong class="block truncate text-sm" :title="displayName(contact)">{{ displayName(contact) }}</strong>
               <span v-if="contact.fallbackName && contact.kind === 'group' && contact.lastSender && contact.lastSender !== '未提供昵称' && !/^[\da-f]{32,}$/i.test(contact.lastSender)" class="block truncate text-xs text-base-content/70">最近发言：{{ contact.lastSender }}</span>
               <span class="flex flex-wrap gap-x-2 text-xs text-base-content/65">
-                <span v-if="!contact.fallbackName">{{ contact.kind === 'group' ? '群聊' : '私聊' }}</span>
                 <time v-if="contact.timestamp" :datetime="contact.timestamp">{{ time(contact) }}</time>
               </span>
             </span>
@@ -91,19 +108,22 @@ async function switchView() {
     </aside>
     <div class="chat-main" :class="{ 'chat-main-trajectory': trajectory }">
       <template v-if="selected">
-        <div class="border-b border-base-300 bg-base-100 px-3 py-2 sm:hidden">
-          <button type="button" class="btn btn-ghost btn-sm" @click="selected = undefined">返回会话列表</button>
-        </div>
-        <button type="button" class="history-view-toggle" :aria-label="trajectory ? '切换到 QQ 视图' : '切换到轨迹列表'" :title="trajectory ? '切换到 QQ 视图' : '切换到轨迹列表'" @click="switchView">
-          <NavIcon :name="trajectory ? 'messages' : 'trajectory'" />
-        </button>
-        <div ref="log" class="min-h-0 flex-1 overflow-y-auto" :class="{ 'trajectory-log': trajectory }" :aria-label="trajectory ? '模型轨迹' : '消息列表'" tabindex="0">
+        <header class="chat-header">
+          <button class="btn btn-square btn-ghost btn-sm sm:hidden" aria-label="返回会话列表" @click="selected = undefined"><NavIcon name="back" /></button>
+          <strong class="min-w-0 truncate text-sm">{{ displayName(selected) }}</strong>
+          <button class="btn btn-square btn-ghost btn-sm text-base-content/60" aria-label="编辑备注" @click="openRemark(selected)"><NavIcon name="edit" /></button>
+          <div class="segmented ml-auto">
+            <button :aria-pressed="!trajectory" @click="trajectory && switchView()">QQ 消息</button>
+            <button :aria-pressed="trajectory" @click="!trajectory && switchView()">模型上下文</button>
+          </div>
+        </header>
+        <div ref="log" class="min-h-0 flex-1 overflow-y-auto" :class="{ 'trajectory-log': trajectory }" :aria-label="trajectory ? '模型上下文' : '消息列表'" tabindex="0">
           <template v-if="trajectory">
             <p v-if="trajectoryError" class="px-3 py-2 pr-14 text-sm text-error" role="alert">{{ trajectoryError }}</p>
-            <HistoryTrajectory v-if="entries?.length" :key="`${selected.kind}:${selected.id}`" :entries="entries" :contact="selected" />
+            <ContextInspector v-if="entries?.length" :key="`${selected.kind}:${selected.id}`" :entries="entries" @change="log?.scrollTo(0, 0)" />
             <p v-else-if="!trajectoryError" class="p-4 pr-14 text-sm text-base-content/70" role="status">{{ entries ? '当前会话暂无模型上下文' : '正在读取模型上下文…' }}</p>
           </template>
-          <div v-else class="px-3 py-4 sm:pl-6 sm:pr-14">
+          <div v-else class="p-4 sm:p-6">
             <p v-if="messageError" class="mb-3 text-sm text-error" role="alert">{{ messageError }}</p>
             <div v-if="before" class="mb-4 text-center"><button type="button" class="btn btn-sm" :disabled="paging" @click="earlier">查看更早消息</button></div>
             <ul class="space-y-5"><ChatMessage v-for="message in messages" :key="message.id" :message="message" /></ul>
@@ -113,7 +133,7 @@ async function switchView() {
       <p v-else class="m-auto p-5 text-sm text-base-content/70">选择一个会话查看记录</p>
     </div>
   </section>
-  <dialog ref="dialog" class="modal" @cancel="remarkBusy && $event.preventDefault()">
+  <dialog ref="dialog" class="modal" aria-label="会话备注" @cancel="remarkBusy && $event.preventDefault()">
     <form v-if="editingContact" class="modal-box max-w-md" @submit.prevent="saveRemark">
       <h2 class="text-lg font-semibold">会话备注</h2>
       <p class="mt-1 truncate text-sm text-base-content/65">{{ editingContact.name }}</p>
@@ -128,10 +148,11 @@ async function switchView() {
 .chat-main { position: relative; }
 .chat-main-trajectory { background: var(--color-base-100); }
 .trajectory-log { container-type: inline-size; scrollbar-width: thin; scrollbar-color: #93a9c1 var(--color-base-200); }
-.history-view-toggle { position: absolute; z-index: 2; inset-block-start: .5rem; inset-inline-end: .75rem; display: grid; width: 2.3rem; height: 2.3rem; place-items: center; border: 1px solid var(--color-base-300); border-radius: .55rem; background: var(--color-base-100); color: #405774; box-shadow: 0 1px 2px rgb(15 23 42 / .08); cursor: pointer; }
-.history-view-toggle:hover { background: #eef4fc; color: #1e40af; }
-.history-view-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.chat-header { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .85rem 1.25rem; border-bottom: 1px solid var(--color-base-300); background: white; }
+.chat-header strong { max-width: 50%; }
 @media (width < 40rem) {
-  .history-view-toggle { inset-block-start: .4rem; }
+  .chat-header { padding: .65rem; gap: .25rem; }
+  .chat-header .segmented { flex-basis: 100%; }
+  .chat-header strong { max-width: calc(100% - 5rem); }
 }
 </style>

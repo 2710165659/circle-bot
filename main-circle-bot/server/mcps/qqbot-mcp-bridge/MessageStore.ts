@@ -53,6 +53,7 @@ export class MessageStore {
       );
       CREATE INDEX IF NOT EXISTS messages_scope ON messages(app_id,kind,target,row_id);
       CREATE INDEX IF NOT EXISTS messages_time ON messages(app_id,kind,target,time_ms);
+      CREATE INDEX IF NOT EXISTS messages_activity ON messages(app_id,time_ms);
       CREATE TABLE IF NOT EXISTS handles (
         ref TEXT PRIMARY KEY, app_id TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
         category TEXT NOT NULL, value TEXT NOT NULL,

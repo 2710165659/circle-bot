@@ -1,0 +1,9 @@
+- id: skill-filesystem
+  disabled: false
+  config:
+    customSkillDirs:
+      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+
+- insert:
+    - id: circle-skills
+      name: '@local/dsh-plugin-circle-skills'

@@ -113,7 +113,7 @@ export class MCPRuntime {
                 const { name, arguments: args } = request.params
                 if (!this.allowed(mcpToolKey(entry.id, name))) throw new Error('当前会话未启用此工具。')
                 if (name === historyImageToolName && !this.multimodal) throw new Error('查看图片需要启用模型的多模态。')
-              const workspace = new WorkspaceIntegration({ entries: this.entries })
+                const workspace = new WorkspaceIntegration({ entries: this.entries })
                 const result = entry.id === 'workspace'
                   ? name === 'workspace_list' ? await workspace.list(this.bridge.permission.scope, workspaceListSchema.parse(args ?? {}).path) : await workspace.read(this.bridge.permission.scope, workspaceReadSchema.parse(args ?? {}).path)
                   : await this.bridge.call(name, args ?? {}, callSignal)
@@ -152,8 +152,8 @@ export class MCPRuntime {
                 if (text) {
                   let value
                   try { value = JSON.parse(text) } catch { value = {} }
-                  const sessionId = value.sessionId ?? input.sessionId
                   for (const item of result.isError ? value.accepted ?? [] : Array.isArray(value) ? value : [value]) {
+                    const sessionId = item.sessionId ?? input.sessionId
                     if (sessionId && item.requestId) this.dsh.track(entry, this.bridge.permission.scope, String(sessionId), item.requestId)
                   }
                 }

@@ -10,9 +10,9 @@
 | `dsh_status` | `sessionId?`, `waitMs?=0` | 执行状态、当前 turn/step、事件序号、队列长度、上次结束原因及待审批状态 |
 | `dsh_history` | `sessionId?`, `sinceSeq?=-1`, `role?=all`, `includeToolCalls?=false`, `maxCharsPerMessage?=20000` | `{messages,nextSeq,hasMore,truncated}`，持久化消息增量读取 |
 | `dsh_interrupt` | `sessionId?`, `clearQueue?=false`, `waitMs?=0` | 清理快照中的队列项并请求中断当前运行，返回 `{cancelled,removed}` |
-| `dsh_send_batch` | `sessionId?`, `prompts`, `idempotencyKey` | 按顺序投递 1–100 条队列任务，每项返回 requestId |
+| `dsh_send_batch` | `sessionId?`, `prompts`, `idempotencyKey` | 按顺序投递 1–100 条队列任务，每项返回 sessionId 和 requestId |
 
-`source` 为 `{appId,kind:group|private,target}`。Circle Bot 从实际消息来源自动注入，独立 MCP 客户端新建时需要显式提供。Circle Bot 在其他工具省略 sessionId 时自动创建/复用当前来源会话并填入 ID。插件 config.sessionId 仅作为直接客户端的可选默认值。
+`source` 为 `{appId,kind:group|private,target}`。Circle Bot 从实际消息来源自动注入，独立 MCP 客户端新建时需要显式提供。`dsh_status`、`dsh_history` 和 `dsh_interrupt` 省略 `sessionId` 时使用来源的默认会话绑定。插件 config.sessionId 仅作为直接客户端的可选默认值。
 
 `images` 为 `{mediaType,data,name?}[]`，data 使用标准 base64，不含 data URL 前缀。支持 PNG、JPEG、WebP、GIF。
 
@@ -24,4 +24,6 @@ waitMs 范围 0–300000，等待至空闲、需要输入或超时。取消确�
 
 Circle Bot 会持久跟踪 send/batch/new_session 的请求，完成后把状态和结果自动推给原聊天模型，无需模型反复轮询。独立 MCP 客户端仍通过 status/history 查询。
 
-模块分为 tools.js 参数定义、session.js 调用逻辑、history.js 历史投影、http.js 协议入口。运行 `npm ci` 和 `npm test`；测试包括 MCP SDK 真实 HTTP 客户端。
+模块分为 tools.js 参数定义、session.js 调用逻辑、history.js 历史投影、http.js 协议入口。在 `dsh-circle-bot` 目录运行 `npm ci` 和 `npm test`；测试包括 MCP SDK 真实 HTTP 客户端。
+
+Circle Bot 通过 source 绑定当前工作区。dsh_send 省略 sessionId 时创建独立会话，dsh_send_batch 整批共用一个新会话。显式传入同一工作区的 sessionId 可以续聊。每个独立任务使用新的 idempotencyKey，重试沿用原键。

@@ -16,7 +16,6 @@ test('QQ and other MCP calls remain ordinary paired model messages after restore
   ]
   await agent.enqueue(scope, { text: 'hi' }, async (_history, _signal, _count, run) => { if (!_history.some(entry => entry.message)) run.append(messages); return [] })
   const restored = new GroupAgent(undefined, store)
-  restored.restore(scope, [])
   assert.deepEqual(restored.context(scope).flatMap(entry => entry.message ? [entry.message] : []), messages)
   assert.equal(restored.context(scope).some(entry => entry.text === 'hello'), false)
   restored.cancel(scope, false)

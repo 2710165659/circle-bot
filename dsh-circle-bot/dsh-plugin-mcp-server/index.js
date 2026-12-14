@@ -16,7 +16,7 @@ export function apply(ctx, config = {}) {
   const callTool = createSessionTools(ctx.sessionController, ctx.sessionQuery, config.sessionId ?? '', ctx.circleSessions, ctx.circleModels)
   const handler = createMcpHandler(callTool, config.token ?? '')
   ctx.effect(() => {
-    const disposeRoute = ctx.webServer.register({ kind: 'exact', path, handler })
+    const disposeRoute = ctx.webServer.register({ kind: 'exact', path, auth: request => ctx.circleSessions.authorize(request), handler })
     return async () => {
       disposeRoute()
       await handler.close()

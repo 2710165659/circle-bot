@@ -3,12 +3,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 import type { MCPConfig, MCPEntry } from '../qqbot-mcp-bridge/MCPConfig.js'
 
-export interface DshSession { sessionId: string; workspaceId: string; path: string }
+export interface DshWorkspace { workspaceId: string; path: string }
 interface PendingTask { id: number; scope: string; endpoint: string; session_id: string; request_id: string; result: string | null }
 export interface DshCompletion { sessionId: string; requestId: string; status: string; completed?: boolean; messages?: { seq: number; text: string }[]; reason?: unknown }
 
 export class DshIntegration {
-  private readonly creating = new Map<string, Promise<DshSession>>()
+  private readonly creating = new Map<string, Promise<DshWorkspace>>()
   private readonly controller = new AbortController()
   private timer?: ReturnType<typeof setInterval>
   private polling = false
@@ -45,7 +45,7 @@ export class DshIntegration {
     const key = JSON.stringify([scope, this.connection(entry)!.base.origin])
     let pending = this.creating.get(key)
     if (!pending) {
-      pending = this.request<DshSession>('/circle-api/conversations/ensure', { source: scope }, entry)
+      pending = this.request<DshWorkspace>('/circle-api/conversations/ensure', { source: scope }, entry)
       this.creating.set(key, pending)
       void pending.finally(() => this.creating.delete(key)).catch(() => {})
     }
@@ -60,11 +60,8 @@ export class DshIntegration {
       if (!session) throw new Error('Unable to create the conversation DSH workspace.')
       return { ...input, source: scope, workspaceId: session.workspaceId }
     }
-    if (!['dsh_send', 'dsh_status', 'dsh_history', 'dsh_interrupt', 'dsh_send_batch'].includes(name)) return input
-    if (input.sessionId) return { ...input, source: scope }
-    const session = await this.ensure(scope, entry)
-    if (!session) throw new Error('Unable to create the conversation DSH session.')
-    return { ...input, source: scope, sessionId: session.sessionId }
+    if (['dsh_send', 'dsh_status', 'dsh_history', 'dsh_interrupt', 'dsh_send_batch'].includes(name)) return { ...input, source: scope }
+    return input
   }
 
   track(entry: MCPEntry, scope: ConversationScope, sessionId: string, requestId: string) {

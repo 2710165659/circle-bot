@@ -1,0 +1,83 @@
+import { asynchronousTools } from './asynchronousTools.js'
+import type { ConversationRun } from './ConversationRun.js'
+import { qqDeliveryInstruction } from '../../shared/defaultPrompts.js'
+import { runAgentLoop } from '@earendil-works/pi-agent-core'
+import type { StreamFn, AgentTool } from '@earendil-works/pi-agent-core'
+import type { AssistantMessage, Message, Model } from '@earendil-works/pi-ai'
+import { streamSimple as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions'
+import { streamSimple as streamResponses } from '@earendil-works/pi-ai/api/openai-responses'
+import { streamSimple as streamClaude } from '@earendil-works/pi-ai/api/anthropic-messages'
+import { streamSimple as streamGemini } from '@earendil-works/pi-ai/api/google-generative-ai'
+import { aiProvider } from '../../shared/AIProviders.js'
+import type { AISettings } from './AIConfig.js'
+import { loadConversationImages } from './conversationImages.js'
+import type { ConversationImages } from './conversationImages.js'
+import type { AgentTrajectory } from './AgentTrajectory.js'
+
+import type { ChatEntry } from './GroupAgent.js'
+
+export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length, run?: ConversationRun): Promise<string> {
+  const provider = aiProvider(settings.protocol)
+  const model: Model<typeof provider.api> = {
+    id: settings.model, name: settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
+    reasoning: settings.reasoning !== 'off', input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: settings.maxContext, maxTokens: settings.maxTokens,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    headers: provider.id === 'xiaomi' && settings.apiKey ? { 'api-key': settings.apiKey } : undefined,
+  }
+  const entries = history.filter(entry => !entry.contextPrompt)
+  const images = settings.multimodal ? await loadConversationImages(entries, signal) : undefined
+  const messages: Message[] = entries.map((entry, index) => entry.message ?? (entry.role === 'system' ? { role: 'system', content: entry.text, timestamp: entry.timestamp } : entry.role === 'user'
+    ? { role: 'user', content: userContent(entry.text, images?.get(index)), timestamp: entry.timestamp }
+    : {
+        role: 'assistant', content: [{ type: 'text', text: entry.text }], timestamp: entry.timestamp,
+        api: model.api, provider: model.provider, model: model.id, stopReason: 'stop',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      }))
+  const stream: StreamFn = (selected, context, options) => {
+    trajectory?.begin(selected, context, newInputCount)
+    if (provider.api === 'anthropic-messages') return streamClaude(selected as Model<'anthropic-messages'>, context, options)
+    if (provider.api === 'google-generative-ai') return streamGemini(selected as Model<'google-generative-ai'>, context, options)
+    if (provider.api === 'openai-responses') return streamResponses(selected as Model<'openai-responses'>, context, options)
+    return streamCompletions(selected as Model<'openai-completions'>, context, options)
+  }
+  const result = await runAgentLoop([], { messages }, {
+    model, apiKey: settings.apiKey || 'unused', maxTokens: settings.maxTokens, maxRetries: 0, timeoutMs: settings.timeoutSeconds * 1000,
+    temperature: settings.temperature,
+    disableContinuation: true,
+    finishTurn: run ? () => ({ action: 'end' }) : undefined,
+    reasoning: settings.reasoning === 'off' ? undefined : settings.reasoning,
+    onPayload: payload => {
+      const body = payload as Record<string, unknown>
+      const customTarget = provider.api === 'google-generative-ai' ? body.config as Record<string, unknown> : body
+      Object.assign(customTarget, settings.parameters)
+      if (settings.topP !== undefined) {
+        if (provider.api === 'google-generative-ai') {
+          customTarget.topP = settings.topP
+        } else body.top_p = settings.topP
+      }
+      return body
+    },
+    convertToLlm: entries => entries.filter((entry): entry is Message => ['system', 'user', 'assistant', 'toolResult'].includes(entry.role)),
+    prepareRequest: tools || prompt || run ? async ({ context }) => {
+      signal.throwIfAborted()
+      const available = await tools?.() ?? []
+      const selected = run ? asynchronousTools(available, run) : available
+      const system: Message = { role: 'system', content: `${prompt}\n${qqDeliveryInstruction}`, timestamp: Date.now(), toolsAdded: selected.map(({ name, description, parameters }) => ({ name, description, parameters })) }
+      run?.prompt(system, messages)
+      return { context: { tools: selected, messages: [system, ...context.messages] } }
+    } : undefined,
+  }, event => {
+    trajectory?.event(event)
+    if (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult')) run?.append([event.message])
+  }, signal, stream)
+  const answer = result.findLast((entry): entry is AssistantMessage => entry.role === 'assistant')
+  if (!answer || !['stop', 'length', ...(run ? ['toolUse'] : [])].includes(answer.stopReason)) throw new Error('模型未返回可发送的文本。')
+  const text = answer.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
+  return text
+}
+
+function userContent(text: string, attachments?: ConversationImages) {
+  if (!attachments) return text
+  const description = attachments.unreadable ? `${text}\n[有图片附件下载失败或格式不受支持]` : text
+  return attachments.images.length ? [{ type: 'text' as const, text: description }, ...attachments.images] : description
+}

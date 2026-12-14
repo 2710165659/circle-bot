@@ -32,7 +32,7 @@ export async function apply(ctx) {
     }
     providers = profiles
     fingerprint = next
-    ctx.emit('loader/volatile-update')
+    ctx.emit('loader/volatile-update', [['providers']])
   }
   await sync()
   applyPi(ctx, { providers: { get: () => providers } })

@@ -1,6 +1,17 @@
 <script setup lang="ts">
-const props = defineProps<{ name: 'status' | 'messages' | 'ai' | 'groups' | 'replies' | 'menu' | 'logo' | 'trajectory' }>()
+const props = defineProps<{ name: keyof typeof paths }>()
 const paths = {
+  refresh: 'M20 11a8 8 0 0 0-14-4L3 10m0-6v6h6m-5 3a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
+  logout: 'M10 4H5v16h5m-1-8h12m-5-5 5 5-5 5',
+  arrow: 'm9 6 6 6-6 6',
+  back: 'm15 6-6 6 6 6',
+  plus: 'M5 12h14M12 5v14',
+  person: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
+  send: 'm21 3-7 18-4-7-7-4 18-7ZM10 14 21 3',
+  tools: 'M14 4a6 6 0 0 0-6 8l-5 5a3 3 0 0 0 4 4l5-5a6 6 0 0 0 8-7l-4 4-4-4 4-4Z',
+  skill: 'M4 5a2 2 0 0 1 2-2h13v14H6a2 2 0 0 0 0 4h13V3M4 5v14M9 8h6M9 12h4',
+  edit: 'm15 5 4 4M4 20l5-1L21 7l-4-4L5 15z',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
   status: 'M3 12h4l3-7 4 14 3-7h4',
   messages: 'M4 4h16v12H9l-5 4V4zM8 9h8m-8 3.5h5',
   trajectory: 'M5 6h.01M5 12h.01M5 18h.01M9 6h10M9 12h10M9 18h10',

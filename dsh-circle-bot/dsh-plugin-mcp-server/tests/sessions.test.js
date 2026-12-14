@@ -20,6 +20,7 @@ test('source routing scopes lists and rejects sessions from a different conversa
   const source = { appId: '123', kind: 'private', target: 'same' }
   let touched = false
   const call = createSessionTools({ state: async () => { touched = true; return { cursor: -1, queue: [], pendingInput: [] } } }, { readSession: async () => ({ events: [] }) }, 'wrong-default', {
+    ensureWorkspace: async source => ({ workspaceId: `${source.kind}-workspace` }),
     create: async args => ({ sessionId: `${args.source.kind}-session`, workspaceId: `${args.source.kind}-workspace` }),
     assertSession: async ({ source, sessionId }) => { if (sessionId !== `${source.kind}-session`) throw new Error('Wrong conversation') },
     list: async args => args
@@ -30,4 +31,27 @@ test('source routing scopes lists and rejects sessions from a different conversa
   assert.equal(touched, false)
   await call('dsh_status', { source })
   assert.equal(touched, true)
+})
+
+test('implicit sends open one session per task, retries and explicit continuations stay together', async () => {
+  const source = { appId: 'app', kind: 'group', target: 'g' }
+  const bindings = new Map()
+  const sessions = {
+    async create({ reuse, idempotencyKey }) {
+      assert.equal(reuse, false)
+      if (!bindings.has(idempotencyKey)) bindings.set(idempotencyKey, `s-${bindings.size}`)
+      return { sessionId: bindings.get(idempotencyKey) }
+    },
+    async assertSession({ sessionId }) { assert.ok([...bindings.values()].includes(sessionId)) },
+  }
+  const controller = { prompt: async () => ({ accepted: true }), state: async () => ({ cursor: -1 }) }
+  const call = createSessionTools(controller, { readSession: async () => ({ events: [] }) }, '', sessions)
+  const send = (idempotencyKey, sessionId) => call('dsh_send', { source, idempotencyKey, sessionId, prompt: 'test' })
+  const first = await send('one')
+  assert.equal((await send('one')).sessionId, first.sessionId)
+  assert.notEqual((await send('two')).sessionId, first.sessionId)
+  assert.equal((await send('follow-up', first.sessionId)).sessionId, first.sessionId)
+  const batch = await call('dsh_send_batch', { source, prompts: ['first', 'second'], idempotencyKey: 'one' })
+  assert.equal(batch[0].sessionId, batch[1].sessionId)
+  assert.notEqual(batch[0].sessionId, first.sessionId)
 })

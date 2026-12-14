@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { ContextRow } from './contextPresentation.js'
 import { formatted } from './contextPresentation.js'
 
 defineProps<{ row: ContextRow }>()
+const showRaw = ref(false)
 </script>
 
 <template>
@@ -20,25 +22,15 @@ defineProps<{ row: ContextRow }>()
         <p v-else class="context-prose">{{ section.text }}</p>
       </section>
     </template>
-    <details v-if="row.tools.length" class="context-fold tool-definitions">
-      <summary>工具定义 <span>{{ row.tools.length }}</span></summary>
-      <div class="tool-definition-list">
-        <details v-for="(tool, index) in row.tools" :key="index" class="context-fold">
-          <summary><code>{{ tool.name }}</code></summary>
-          <p v-if="tool.description" class="context-prose">{{ tool.description }}</p>
-          <pre class="context-code">{{ formatted(tool.parameters) }}</pre>
-        </details>
-      </div>
-    </details>
-    <details class="context-fold context-raw">
+    <details class="context-fold context-raw" @toggle="showRaw = ($event.currentTarget as HTMLDetailsElement).open">
       <summary>原始消息</summary>
-      <pre class="context-code">{{ formatted(row.entry.content) }}</pre>
+      <pre v-if="showRaw" class="context-code">{{ formatted(row.entry.content) }}</pre>
     </details>
   </div>
 </template>
 
 <style scoped>
-.context-content { display: grid; gap: 16px; padding: 4px 20px 20px 74px; }
+.context-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 4px 20px 20px 74px; }
 .context-meta { font-size: .75rem; color: #60738a; overflow-wrap: anywhere; }
 h3 { margin: 0 0 8px; color: #566b83; font-size: .75rem; font-weight: 600; }
 .context-prose { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.8; color: var(--color-base-content); }
@@ -47,7 +39,6 @@ summary { width: fit-content; cursor: pointer; font-size: .75rem; font-weight: 6
 summary:hover { color: var(--color-primary); }
 summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
 summary span { margin-left: 5px; color: #74879b; font-variant-numeric: tabular-nums; }
-.tool-definition-list { display: grid; gap: 12px; margin-top: 12px; border-left: 2px solid var(--color-base-300); padding-left: 16px; }
 .context-raw { border-top: 1px solid var(--color-base-300); padding-top: 12px; }
 @media (max-width: 640px) { .context-content { padding: 0 14px 18px; } }
 </style>

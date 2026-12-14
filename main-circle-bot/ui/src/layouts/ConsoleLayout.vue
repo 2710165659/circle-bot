@@ -2,9 +2,8 @@
 import { ref } from 'vue'
 import { errorText, request } from '../api/request.js'
 import dshIcon from '../assets/dsh/favicon.svg'
-import dshDarkIcon from '../assets/dsh/favicon-dark.svg'
 import NavIcon from '../components/NavIcon.vue'
-import { labels, navigation, sectionTitle } from '../router/navigation.js'
+import { labels, navigation } from '../router/navigation.js'
 import type { Page } from '../router/navigation.js'
 
 defineProps<{ page: Page; account?: string; avatar?: string; authenticated?: boolean }>()
@@ -32,14 +31,16 @@ async function openDsh() {
     <input id="console-drawer" v-model="drawer" type="checkbox" class="drawer-toggle" aria-hidden="true" tabindex="-1">
     <div class="drawer-content flex min-h-0 min-w-0 flex-col bg-base-200">
       <a class="skip-link" href="#main-content">跳到主要内容</a>
-      <header class="navbar min-h-16 shrink-0 gap-3 border-b border-base-300 bg-base-100 px-4 sm:px-7">
+      <header class="navbar min-h-16 shrink-0 gap-1 sm:gap-3 border-b border-base-300 bg-base-100 px-4 sm:px-7">
         <button type="button" class="btn btn-square btn-ghost btn-sm lg:hidden" aria-label="打开导航" aria-controls="sidebar" :aria-expanded="drawer" @click="drawer = !drawer"><NavIcon name="menu" /></button>
-        <div class="breadcrumbs min-w-0 text-sm"><ul><li class="text-base-content/65">{{ sectionTitle(page) ?? '管理台' }}</li><li><h1 class="font-semibold">{{ labels[page] }}</h1></li></ul></div>
-        <div v-if="authenticated" class="ml-auto flex shrink-0 items-center gap-2">
+        <h1 class="font-semibold lg:sr-only">{{ labels[page] }}</h1>
+        <span class="hidden text-sm font-medium text-base-content/65 lg:inline">{{ page === 'status' ? '运行概览' : account || '管理台' }}</span>
+        <div id="page-actions" class="ml-auto flex min-w-0 items-center gap-2"></div>
+        <div v-if="authenticated" class="flex shrink-0 items-center gap-2">
           <div class="relative">
-            <button type="button" class="btn btn-ghost btn-circle" aria-label="打开 DSH" title="打开 DSH" :disabled="openingDsh" :aria-describedby="dshError ? 'dsh-launch-error' : undefined" @click="openDsh">
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="打开 DSH" title="打开 DSH" :disabled="openingDsh" :aria-describedby="dshError ? 'dsh-launch-error' : undefined" @click="openDsh">
               <span v-if="openingDsh" class="loading loading-spinner loading-sm" aria-hidden="true"></span>
-              <picture v-else><source :srcset="dshDarkIcon" media="(prefers-color-scheme: dark)"><img :src="dshIcon" alt="" class="size-6"></picture>
+              <img v-else :src="dshIcon" alt="" class="size-6"><span class="hidden sm:inline">DSH</span>
             </button>
             <p v-if="dshError" id="dsh-launch-error" role="alert" class="absolute right-0 top-full z-30 mt-2 w-64 rounded-box border border-error/25 bg-base-100 p-3 text-sm text-error shadow-lg">{{ dshError }}</p>
           </div>
@@ -47,7 +48,7 @@ async function openDsh() {
           <div class="dropdown dropdown-end">
             <button type="button" class="btn btn-ghost btn-circle" aria-label="账户菜单">
               <div v-if="avatar" class="avatar"><div class="w-8 rounded-full"><img :src="avatar" alt=""></div></div>
-              <span v-else class="avatar placeholder"><span class="w-8 rounded-full bg-base-300">A</span></span>
+              <span v-else class="grid size-8 place-items-center rounded-full bg-base-200"><NavIcon name="person" /></span>
             </button>
             <ul class="menu dropdown-content z-30 mt-3 w-44 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
               <li><button type="button" @click="emit('changePassword')">修改密码</button></li>
@@ -62,7 +63,7 @@ async function openDsh() {
     </div>
     <div class="drawer-side z-20">
       <label for="console-drawer" class="drawer-overlay" aria-label="关闭导航"></label>
-      <aside id="sidebar" class="console-sidebar min-h-full w-60 p-4">
+      <aside id="sidebar" class="console-sidebar min-h-full w-56 p-4">
         <a href="#status" class="console-brand" @click="drawer = false"><span class="console-mark"><NavIcon name="logo" /></span>Circle Bot</a>
         <nav aria-label="主导航">
           <ul class="menu console-menu w-full gap-1 p-0">

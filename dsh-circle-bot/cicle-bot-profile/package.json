@@ -9,7 +9,8 @@
         "@local/dsh-plugin-circle-api",
         "@local/dsh-plugin-mcp-server",
         "@local/dsh-plugin-circle-web",
-        "@local/dsh-plugin-circle-model"
+        "@local/dsh-plugin-circle-model",
+        "@local/dsh-plugin-circle-skills"
       ]
     }
   }

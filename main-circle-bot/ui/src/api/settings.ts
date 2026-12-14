@@ -1,4 +1,4 @@
-import { request } from './request.js'
+import { fetchManagement, request } from './request.js'
 import type { McpEntry, Skill, Tool } from '../types/settings.js'
 import type { ConversationContact, ConversationKind } from '../../../shared/ConversationContact.js'
 
@@ -12,4 +12,12 @@ export const deepSeekSettings = () => request<{ baseUrl: string; hasApiKey: bool
 export const saveDeepSeekSettings = (baseUrl: string, apiKey: string) => request<{ baseUrl: string; hasApiKey: boolean }>('/api/mcp/deepseek', { baseUrl, apiKey })
 export const listSkills = () => request<{ skills: Skill[] }>('/api/skills')
 export const saveSkill = (input: { id?: string; name: string; filename?: string; content?: string }) => request<Skill>('/api/skills', input)
+export async function downloadSkill(skill: Skill) {
+  const response = await fetchManagement(`/api/skills/download?id=${encodeURIComponent(skill.id)}`)
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(await response.blob())
+  link.download = skill.filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 export const deleteSkill = (id: string) => request('/api/skills/delete', { id })

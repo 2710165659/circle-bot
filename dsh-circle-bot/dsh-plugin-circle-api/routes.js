@@ -1,18 +1,18 @@
 import { z } from 'zod'
 import { createSchema, listSchema, taskSchema, sourceSchema } from './sessions.js'
 
-export function registerApi(webServer, sessions, connection) {
+export function registerApi(webServer, sessions, authorize, browserEntry) {
   const routes = [
     ['/circle-api/sessions/interrupt', z.strictObject({ sessionId: z.string().min(1) }), args => sessions.interrupt(args)],
-    ['/circle-api/browser/session', { parse: () => ({}) }, () => ({ url: connection.authenticatedUrl(webServer.getOrigin() + '/') })],
-    ['/circle-api/conversations/ensure', createSchema, args => sessions.create({ ...args, reuse: true })],
+    ['/circle-api/browser/session', { parse: () => ({}) }, browserEntry],
+    ['/circle-api/conversations/ensure', z.strictObject({ source: sourceSchema }), args => sessions.ensureWorkspace(args.source)],
     ['/circle-api/sessions/create', createSchema, args => sessions.create({ ...args, reuse: false })],
     ['/circle-api/sessions/list', listSchema, args => sessions.list(args)],
     ['/circle-api/tasks/read', taskSchema, args => sessions.task(args)],
     ['/circle-api/workspace/list', z.strictObject({ source: sourceSchema, path: z.string().optional() }), args => sessions.workspace(args)],
     ['/circle-api/workspace/read', z.strictObject({ source: sourceSchema, path: z.string().min(1) }), args => sessions.workspace({ ...args, content: true })]
   ]
-  const disposers = routes.map(([path, schema, operation]) => webServer.register({ kind: 'exact', path, handler: async (req, res) => {
+  const disposers = routes.map(([path, schema, operation]) => webServer.register({ kind: 'exact', path, auth: authorize, handler: async (req, res) => {
     if (req.method !== 'POST') {
       res.writeHead(405, { Allow: 'POST' })
       res.end()

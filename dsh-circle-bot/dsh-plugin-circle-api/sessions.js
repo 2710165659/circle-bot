@@ -1,10 +1,11 @@
+import { taskResult } from './taskResult.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile, rename, realpath, readdir, lstat } from 'node:fs/promises'
 import { resolve, join, relative, isAbsolute, sep } from 'node:path'
 import { z } from 'zod'
 
 export const sourceSchema = z.strictObject({ appId: z.string().regex(/^[\w-]{1,100}$/), kind: z.enum(['group', 'private']), target: z.string().regex(/^[\w-]{1,200}$/) })
-export const createSchema = z.strictObject({ source: sourceSchema, reuse: z.boolean().default(false), idempotencyKey: z.string().min(1).max(500).optional(), agentPreset: z.string().min(1).optional() })
+export const createSchema = z.strictObject({ source: sourceSchema, reuse: z.boolean().default(false), idempotencyKey: z.string().min(1).max(520).optional(), agentPreset: z.string().min(1).optional() })
 export const listSchema = z.strictObject({ limit: z.number().int().min(1).max(100).default(20), cursor: z.string().optional(), workspaceId: z.string().optional() })
 export const taskSchema = z.strictObject({ sessionId: z.string().min(1), requestId: z.string().min(1) })
 
@@ -26,7 +27,8 @@ export class CircleSessions {
     return operation
   }
 
-  async createLocked({ source, reuse, agentPreset, idempotencyKey }, key) {
+  async ensureWorkspace(input) {
+    const source = sourceSchema.parse(input)
     const root = join(this.home, 'chat')
     await mkdir(root, { recursive: true })
     const path = join(root, `${source.kind}-${source.appId}-${source.target}`)
@@ -35,16 +37,21 @@ export class CircleSessions {
     const child = relative(canonicalRoot, canonicalPath)
     if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('Conversation workspace escapes DSH_HOME/chat.')
     const { workspace } = await this.ctx.workspaceController.create({ path: canonicalPath })
+    return { workspaceId: workspace.workspaceId, path: canonicalPath }
+  }
+
+  async createLocked({ source, reuse, agentPreset, idempotencyKey }, key) {
+    const workspace = await this.ensureWorkspace(source)
     const directory = join(this.home, 'circle-bot', 'bindings')
     const file = join(directory, `${key}${idempotencyKey && !reuse ? '-' + createHash('sha256').update(idempotencyKey).digest('hex') : ''}.json`)
     if (reuse || idempotencyKey) {
       let saved
       try { saved = JSON.parse(await readFile(file, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
       const entity = this.ctx.workspaceRegistry.get(workspace.workspaceId)
-      if (saved && entity?.sessionIds.includes(saved.sessionId) && !this.ctx.workspaceRegistry.archivedSessionIds.includes(saved.sessionId)) return { ...saved, workspaceId: workspace.workspaceId, path: canonicalPath }
+      if (saved && entity?.sessionIds.includes(saved.sessionId) && !this.ctx.workspaceRegistry.archivedSessionIds.includes(saved.sessionId)) return { ...saved, ...workspace }
     }
     const created = await this.ctx.sessionController.create({ workspaceId: workspace.workspaceId, ...(agentPreset ? { agentPreset } : {}) })
-    const result = { sessionId: created.sessionId, workspaceId: workspace.workspaceId, path: canonicalPath }
+    const result = { sessionId: created.sessionId, ...workspace }
     await mkdir(directory, { recursive: true })
     const temporary = `${file}.${randomUUID()}.tmp`
     await writeFile(temporary, JSON.stringify(result), { mode: 0o600 })
@@ -77,14 +84,14 @@ export class CircleSessions {
   }
 
   async assertSession({ source, sessionId }) {
-    const binding = await this.create({ source, reuse: true })
+    const binding = await this.ensureWorkspace(source)
     const workspace = this.ctx.workspaceRegistry.get(binding.workspaceId)
     if (!workspace?.sessionIds.includes(sessionId) || this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) throw new Error('Session does not belong to the current conversation workspace.')
   }
 
   async workspace(input) {
     const { source, path, content } = z.strictObject({ source: sourceSchema, path: z.string().optional(), content: z.boolean().default(false) }).parse(input)
-    const binding = await this.create({ source, reuse: true })
+    const binding = await this.ensureWorkspace(source)
     const root = await realpath(binding.path)
     const target = path ? resolve(root, path) : root
     const child = relative(root, target)
@@ -118,17 +125,7 @@ export class CircleSessions {
 
   async task(input) {
     const { sessionId, requestId } = taskSchema.parse(input)
-    const state = await this.ctx.sessionController.state({ sessionId }, new AbortController().signal)
     const { events } = await this.ctx.sessionQuery.readSession(sessionId)
-    const message = events.find(event => event.type === 'user/message' && event.data.source?.rpcId === requestId)
-    if (!message) {
-      if (state.queue?.some(item => item.rpcId === requestId)) return { sessionId, requestId, status: 'queued', completed: false }
-      const admitted = events.some(event => event.type === 'agent/inbox/spliced' && event.data.inserted?.some(item => item.source?.rpcId === requestId))
-      return { sessionId, requestId, status: admitted ? 'cancelled' : 'not-found', completed: admitted, messages: [] }
-    }
-    const start = events.findLast(event => event.type === 'turn/start' && event.seq < message.seq)
-    const end = events.find(event => event.type === 'turn/end' && event.seq > message.seq && event.data.turn === start?.data.turn)
-    const replies = events.filter(event => event.type === 'assistant/message' && event.seq > message.seq && event.data.turn === start?.data.turn && (!end || event.seq < end.seq)).map(event => ({ seq: event.seq, text: event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('') }))
-    return { sessionId, requestId, turnId: start?.data.turn ?? null, status: end ? end.data.reason.kind : 'running', completed: !!end, reason: end?.data.reason ?? null, messages: replies }
+    return taskResult(events, sessionId, requestId)
   }
 }

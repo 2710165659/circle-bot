@@ -4,7 +4,7 @@ import { aiProvider, aiProviders } from '../../../shared/AIProviders.js'
 import type { AIProtocol } from '../../../shared/AIProviders.js'
 import { errorText, request } from '../api/request.js'
 import SettingsPage from '../components/SettingsPage.vue'
-import FloatingAdd from '../components/FloatingAdd.vue'
+import PageAdd from '../components/PageAdd.vue'
 
 interface Entry { id: string; protocol: AIProtocol; model: string; name: string; baseUrl: string; hasApiKey: boolean; maxTokens: number; maxContext: number; temperature?: number; topP?: number; timeoutSeconds: number; reasoning: string; parameters: Record<string, unknown>; multimodal?: boolean }
 const entries = ref<Entry[]>([])
@@ -62,7 +62,8 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
 
 <template>
   <SettingsPage :error="error" :loading="!loaded">
-    <FloatingAdd label="添加模型" :disabled="!loaded || busy" @click="open()" />
+    <PageAdd label="添加模型" :disabled="!loaded || busy" @click="open()" />
+    <p v-if="loaded && !entries.length" class="surface-panel p-6 text-sm text-base-content/70">暂无模型，请从右上角添加。</p>
     <div v-if="entries.length" class="grid gap-4 md:grid-cols-2">
       <article v-for="entry in entries" :key="entry.id" class="card border border-base-300 bg-base-100">
         <div class="card-body flex-row flex-wrap items-center gap-4 p-5">
@@ -88,7 +89,7 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
         <details ref="advanced" class="collapse collapse-arrow mt-2 border border-base-300"><summary class="collapse-title min-h-0 py-2 text-sm font-semibold">高级参数</summary><div class="collapse-content grid gap-2 sm:grid-cols-2"><label class="grid gap-1">最大输出 tokens<input v-model.number="form.maxTokens" class="input input-sm" type="number" min="1" required></label><label class="grid gap-1">最大上下文 tokens<input v-model.number="form.maxContext" class="input input-sm" type="number" min="1" max="1000000" required></label><label class="grid gap-1">Temperature<input v-model="form.temperature" class="input input-sm" type="number" min="0" max="2" step="any"></label><label class="grid gap-1">Top P<input v-model="form.topP" class="input input-sm" type="number" min="0" max="1" step="any"></label><label class="grid gap-1">思考强度<select v-model="form.reasoning" class="select select-sm"><option value="off">默认</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label class="grid gap-1">超时（秒）<input v-model.number="form.timeoutSeconds" class="input input-sm" type="number" min="1" max="600" required></label><label class="grid gap-1 sm:col-span-2">自定义参数（JSON）<textarea v-model="form.parameters" class="textarea w-full font-mono" rows="3"></textarea></label></div></details>
       </fieldset>
       <p v-if="formError" class="alert alert-error alert-soft mt-3" role="alert">{{ formError }}</p>
-      <p v-if="confirmingDelete" class="mt-4 text-error" role="alert">确定删除此模型？正在使用它的 BOT 配置需要先切换模型。</p>
+      <p v-if="confirmingDelete" class="mt-4 text-error" role="alert">确定删除此模型？正在使用它的会话配置需要先切换模型。</p>
       <div class="modal-action"><button v-if="confirmingDelete" type="button" class="btn btn-error mr-auto" :disabled="busy" @click="action('delete', editingId)">确认删除</button><button type="button" class="btn" :disabled="busy" @click="confirmingDelete = false; dialog?.close()">取消</button><button v-if="!confirmingDelete" type="button" class="btn" :disabled="busy" @click="action('test')">{{ connected ? '已连通 · 重新测试' : '测试连接' }}</button><button v-if="!confirmingDelete" type="submit" class="btn btn-primary" :disabled="busy">保存</button></div>
     </form>
   </dialog>

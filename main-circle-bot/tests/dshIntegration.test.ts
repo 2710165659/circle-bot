@@ -15,7 +15,7 @@ test('DSH source injection, durable completion, retry and deduplication', async 
     assert.equal(req.headers.authorization, 'Bearer test')
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify(req.url === '/circle-api/conversations/ensure'
-      ? { sessionId: 's1', workspaceId: 'w1', path: '/dsh/chat/group-1-g' }
+      ? { workspaceId: 'w1', path: '/dsh/chat/group-1-g' }
       : { sessionId: input.sessionId, requestId: input.requestId, completed: true, status: 'completed', messages: [{ seq: 2, text: 'done' }] }))
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -27,10 +27,10 @@ test('DSH source injection, durable completion, retry and deduplication', async 
   const integration = new DshIntegration(db, config)
   t.after(async () => { integration.stop(); db.close(); await new Promise<void>(resolve => server.close(() => resolve())) })
   const [a, b] = await Promise.all([integration.ensure(scope), integration.ensure(scope)])
-  assert.equal(a?.sessionId, 's1')
+  assert.equal(a?.workspaceId, 'w1')
   assert.deepEqual(a, b)
   assert.equal(requests.length, 1)
-  assert.equal((await integration.prepare(entry, 'dsh_send', { prompt: 'task' }, scope)).sessionId, 's1')
+  assert.equal((await integration.prepare(entry, 'dsh_send', { prompt: 'task' }, scope)).sessionId, undefined)
   assert.equal((await integration.prepare(entry, 'dsh_send', { sessionId: 'explicit' }, scope)).sessionId, 'explicit')
   assert.deepEqual((await integration.prepare(entry, 'dsh_send', { sessionId: 'explicit', source: { kind: 'private' } }, scope)).source, scope)
   assert.deepEqual(await integration.prepare(entry, 'dsh_list_sessions', { workspaceId: 'wrong' }, scope), { workspaceId: 'w1', source: scope })

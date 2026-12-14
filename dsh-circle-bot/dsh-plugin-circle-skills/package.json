@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-plugin-circle-skills",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.js", "./client": "./client.js" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "inject": ["@deepseek-ai/dsh-client-ui-settings"], "platform": "web", "external": ["react"] }
+  },
+  "dependencies": { "@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.2" }
+}

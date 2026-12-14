@@ -57,7 +57,7 @@ function sessionTools(controller, query, sessionId, models) {
         } catch (error) {
           throw new Error(JSON.stringify({ message: error instanceof Error ? error.message : String(error), accepted: results, failedIndex: index }), { cause: error })
         }
-        results.push({ requestId })
+        results.push({ requestId, sessionId: id() })
       }
       return results
     }
@@ -96,7 +96,7 @@ export function createSessionTools(controller, query, defaultSessionId = '', ses
       if (!sessions) throw new Error('Enable the Circle API plugin to list sessions.')
       const { source, ...filter } = args
       if (source) {
-        const binding = await sessions.create({ source, reuse: true })
+        const binding = await sessions.ensureWorkspace(source)
         if (filter.workspaceId && filter.workspaceId !== binding.workspaceId) throw new Error('Workspace does not belong to the current conversation.')
         filter.workspaceId = binding.workspaceId
       }
@@ -105,7 +105,7 @@ export function createSessionTools(controller, query, defaultSessionId = '', ses
     if (name === 'dsh_new_session') {
       if (!sessions || !args.source) throw new Error('A conversation source is required to create a session.')
       if (args.prompt && !args.idempotencyKey) throw new Error('idempotencyKey is required with prompt.')
-      const created = await sessions.create({ source: args.source, reuse: false, agentPreset: args.agentPreset, idempotencyKey: args.idempotencyKey })
+      const created = await sessions.create({ source: args.source, reuse: false, agentPreset: args.agentPreset, idempotencyKey: `${name}:${args.idempotencyKey}` })
       if (!args.prompt) return created
       const sent = await sessionTools(controller, query, created.sessionId, models)('dsh_send', { prompt: args.prompt, idempotencyKey: args.idempotencyKey, mode: 'queue' }, signal)
       return { ...created, ...sent }
@@ -113,9 +113,15 @@ export function createSessionTools(controller, query, defaultSessionId = '', ses
     let sessionId = args.sessionId ?? defaultSessionId
     if (args.source) {
       if (!sessions) throw new Error('Enable the Circle API plugin to resolve the conversation workspace.')
-      const binding = await sessions.create({ source: args.source, reuse: true })
-      sessionId = args.sessionId ?? binding.sessionId
-      await sessions.assertSession({ source: args.source, sessionId })
+      const source = args.source
+      if (args.sessionId) {
+        await sessions.assertSession({ source, sessionId })
+      } else if (name === 'dsh_send' || name === 'dsh_send_batch') {
+        const created = await sessions.create({ source, reuse: false, idempotencyKey: `${name}:${args.idempotencyKey}` })
+        sessionId = created.sessionId
+      } else {
+        sessionId = (await sessions.create({ source, reuse: true })).sessionId
+      }
     }
     return sessionTools(controller, query, sessionId, models)(name, args, signal)
   }

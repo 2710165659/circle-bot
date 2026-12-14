@@ -93,3 +93,15 @@ test('task completion returns only replies from the accepted request turn', asyn
   assert.equal(task.completed, true)
   assert.deepEqual(task.messages, [{ seq: 2, text: 'result' }])
 })
+
+test('inbox claims remain pending until the matching turn and only explicit removals cancel', async () => {
+  const events = [{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: ['a', 'b'].map(rpcId => ({ source: { rpcId } })) } }]
+  const service = new CircleSessions({ sessionQuery: { readSession: async () => ({ events }) } }, tmpdir())
+  const read = requestId => service.task({ sessionId: 'test', requestId })
+  assert.equal((await read('a')).status, 'queued')
+  events.push({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } })
+  events.push({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' } })
+  assert.equal((await read('a')).completed, false)
+  assert.equal((await read('b')).status, 'cancelled')
+  assert.equal((await read('b')).completed, true)
+})

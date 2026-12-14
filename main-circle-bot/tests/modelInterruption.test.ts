@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
-import { GroupAgent, generateReply } from '../server/custom-agent/GroupAgent.js'
+import { generateReply } from '../server/custom-agent/generateReply.js'
+import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import type { AISettings } from '../server/custom-agent/AIConfig.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 
@@ -36,6 +37,9 @@ test('full model loop handles interruption while tool is unresolved, then reques
   const run = (text: string) => agent.enqueue(scope, { text }, async (history, signal, count, control) => { await generateReply(settings, history, signal, async () => tools, '', undefined, count, control); return [] })
   const original = run('original')
   await toolStarted.promise
+  const prompt = agent.context(scope)[0].message
+  assert.ok(prompt?.role === 'system')
+  assert.deepEqual(prompt.toolsAdded?.map(tool => tool.name), ['slow_tool'])
   const interruption = run('interruption: 用户插话，应当优先回复用户')
   await interruptionRequested.promise
   assert.equal(requests.length, 2)

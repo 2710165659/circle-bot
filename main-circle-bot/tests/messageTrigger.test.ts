@@ -55,7 +55,7 @@ test('识别消息任意位置的机器人提及与 QQ @ 事件', () => {
   assert.equal(matchesMessageTrigger(mention, '你好', true), true)
 })
 
-test('BOT 配置保存、重新加载和服务端正则校验', async () => {
+test('会话配置保存、重新加载和服务端正则校验', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'circle-trigger-config-'))
   try {
     const config = new BotConfig(directory)
@@ -68,7 +68,7 @@ test('BOT 配置保存、重新加载和服务端正则校验', async () => {
     entries[0].trigger = { mode: 'regex', keywords: '', pattern: '^帮助' }
     await config.save({ version: 1, entries })
     const loaded = new BotConfig(directory)
-    await loaded.load({} as never, {} as never)
+    await loaded.load({} as never)
     assert.deepEqual(loaded.entries[0].trigger, entries[0].trigger)
     await assert.rejects(config.save({ version: 1, entries: entries.map(entry => ({ ...entry, trigger: { mode: 'regex', keywords: '', pattern: '[' } })) }))
     assert.equal(config.entries[0].trigger.pattern, '^帮助')
@@ -89,7 +89,7 @@ test('群聊和私聊未命中消息保留历史但不进入模型上下文', as
   const dependencies = {
     accountConfig: { active: { appId: '123', clientSecret: 'test', account: { id: 'bot' } } },
     aiConfig: { get: () => ({}) }, botConfig: { resolve: () => selected, commandEnabled: () => false },
-    groupAgent: { isRunning: () => false, restore: () => {}, enqueue: (...args: unknown[]) => { enqueued.push(args); return Promise.resolve() }, reset: () => {} },
+    groupAgent: { enqueue: (...args: unknown[]) => { enqueued.push(args); return Promise.resolve() }, reset: () => {} },
     dsh: { ensure: async (scope: unknown) => { workspaces.push(scope); return undefined }, start: () => {}, stop: () => {} },
     mcpConfig: {}, schedules: {}, store, updates: { publish: () => {} }, mode: 'off',
   } as unknown as Parameters<typeof createBot>[0]

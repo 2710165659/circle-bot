@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ConversationContact } from '../../../../shared/ConversationContact.js'
 import type { TrajectoryContextEntry } from '../../../../shared/Trajectory.js'
 import { messageTime } from './historyMessageDisplay.js'
 import { contextRow } from './contextPresentation.js'
 import ContextMessageContent from './ContextMessageContent.vue'
 
-const props = defineProps<{ entries: TrajectoryContextEntry[]; contact: ConversationContact }>()
+const props = defineProps<{ entries: TrajectoryContextEntry[] }>()
 const rows = computed(() => props.entries.map(contextRow))
 </script>
 

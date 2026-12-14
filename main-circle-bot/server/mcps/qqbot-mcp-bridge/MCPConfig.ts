@@ -2,10 +2,8 @@ import { dshTools } from '../../../shared/dshTools.js'
 import { dataDirectory } from '../../config/paths.js'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { writeConfig } from '../../custom-agent/writeConfig.js'
-import { qqTools, scheduledToolNames } from './tools.js'
 import { workspaceTools } from '../../../shared/workspaceTools.js'
 import { deepSeekTools } from '../ds-api-mcp/tools.js'
 
@@ -56,47 +54,7 @@ export class MCPConfig {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       return
     }
-    if (saved.version === 6) {
-      this.entries = this.parse(saved).entries
-      if (saved.entries.some((entry: MCPEntry) => !entry.enabled)) await this.write(this.entries)
-      return
-    }
-    if (saved.version === 5) {
-      const parsed = schema.parse(saved)
-      this.entries = this.parse({ entries: [...parsed.entries, deepSeek()] }).entries
-      await this.write(this.entries, saved.deepSeek)
-      return
-    }
-    const scoped = saved.version === 3 || saved.version === 4
-    const legacy = (value: { entries: Record<string, unknown>[] }) => schema.parse({
-      entries: value.entries.map(entry => ({ ...entry, transport: entry.transport === 'http' ? 'stream_http' : entry.transport })),
-    }).entries
-    const group = saved.version === 6 ? schema.parse(saved.group).entries : legacy(scoped ? saved.group : saved)
-    const direct = saved.version === 6 ? schema.parse(saved.private).entries : scoped ? legacy(saved.private) : structuredClone(group)
-    const permissions: Record<string, string[]> = {}
-    this.entries = [builtin(), deepSeek(), dsh(), workspace()]
-    for (const [kind, entries] of [['group', group], ['private', direct]] as const) {
-      for (const entry of entries) {
-        if (entry.transport === 'builtin') {
-          const selected = entry.id === 'deepseek' ? deepSeekTools.map(tool => tool.name) : entry.tools === null ? qqTools.map(tool => tool.name) : [...entry.tools]
-          if (!scoped && saved.version !== 2 && selected.includes('qq_send')) selected.push('qq_send_image', 'qq_send_file')
-          if (saved.version !== 4) selected.push(...scheduledToolNames)
-          if (entry.enabled) for (const tool of new Set(selected)) (permissions[mcpToolKey(entry.id, tool)] ??= []).push(kind)
-          continue
-        }
-        const former = this.entries.find(item => item.id === entry.id)
-        if (former && (connection(former) !== connection(entry) || JSON.stringify(former.tools) !== JSON.stringify(entry.tools))) {
-          entry.id = `legacy-${createHash('sha256').update(JSON.stringify([kind, entry.id])).digest('hex')}`
-          entry.name = `${entry.name.slice(0, 93)}（${kind === 'group' ? '群聊' : '私聊'}）`
-        }
-        if (!this.entries.some(item => item.id === entry.id)) this.entries.push({ ...entry, enabled: true })
-        if (entry.enabled) (permissions[mcpToolKey(entry.id)] ??= []).push(kind)
-      }
-    }
-    this.entries.push(deepSeek())
-    permissions[mcpToolKey('deepseek')] = []
-    for (const tool of deepSeekTools) permissions[mcpToolKey('deepseek', tool.name)] = []
-    return permissions
+    this.entries = this.parse(saved).entries
   }
 
   parse(value: unknown): MCPSettings {
@@ -114,11 +72,8 @@ export class MCPConfig {
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请填写 HTTP 或 HTTPS 地址。')
       new Headers(entry.headers)
     }
-    for (const entry of settings.entries) if (entry.transport === 'builtin' && !['qq', 'deepseek', 'dsh', 'workspace'].includes(entry.id)) throw new Error('未知内置 MCP。')
-    for (const id of ['qq', 'deepseek']) if (!ids.has(id)) throw new Error(`需要保留内置 ${id === 'qq' ? 'QQ' : 'DeepSeek'} MCP。`)
-    const qq = settings.entries.find(entry => entry.id === 'qq')!
-    const ds = settings.entries.find(entry => entry.id === 'deepseek')!
-    return { entries: [{ ...builtin(), enabled: true }, { ...deepSeek(), enabled: true }, dsh(), workspace(), ...settings.entries.filter(entry => !['qq', 'deepseek', 'dsh', 'workspace'].includes(entry.id)).map(entry => ({ ...entry, enabled: true }))] }
+    const external = settings.entries.filter(entry => entry.transport !== 'builtin')
+    return { entries: [builtin(), deepSeek(), dsh(), workspace(), ...external.map(entry => ({ ...entry, enabled: true }))] }
   }
 
   publicSettings() {
@@ -133,8 +88,7 @@ export class MCPConfig {
       if (entry.headers === undefined) entry.headers = previous?.headers
       if (previous && connection(previous) !== connection(entry)) entry.catalog = undefined
     }
-    const saved = JSON.parse(await readFile(this.file, 'utf8').catch(() => '{}'))
-    await this.write(entries, saved.deepSeek)
+    await this.write(entries)
   }
 
   async write(entries = this.entries, deepSeekSettings?: { baseUrl: string; apiKey: string }) {

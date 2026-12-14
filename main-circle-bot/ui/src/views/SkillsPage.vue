@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
-import { deleteSkill, listSkills, saveSkill } from '../api/settings.js'
-import FloatingAdd from '../components/FloatingAdd.vue'
+import { deleteSkill, downloadSkill, listSkills, saveSkill } from '../api/settings.js'
+import PageAdd from '../components/PageAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import type { Skill } from '../types/settings.js'
 import { base64File } from '../utils/base64File.js'
@@ -16,7 +16,15 @@ const input = ref<HTMLInputElement>()
 const busy = ref(false)
 const error = ref('')
 const localError = ref('')
+const downloadError = ref<{ id: string; message: string }>()
 
+async function download(skill: Skill) {
+  busy.value = true
+  downloadError.value = undefined
+  try { await downloadSkill(skill) }
+  catch (cause) { downloadError.value = { id: skill.id, message: errorText(cause) } }
+  finally { busy.value = false }
+}
 
 onMounted(async () => {
   try { skills.value = (await listSkills()).skills }
@@ -34,7 +42,7 @@ function open(skill?: Skill, remove = false) {
 
 function fileChanged() {
   const file = input.value?.files?.[0]
-  if (file && !name.value.trim()) name.value = file.name.slice(0, 100)
+  if (file && !name.value.trim()) name.value = file.name.replace(/\.(md|skill|zip)$/i, '').slice(0, 100)
 }
 
 async function submit() {
@@ -59,15 +67,20 @@ async function submit() {
 </script>
 
 <template>
-  <SettingsPage class="pb-20" :error="error" :loading="!skills">
+  <SettingsPage :error="error" :loading="!skills">
     <section v-if="skills" class="surface-panel divide-y divide-base-300">
       <p v-if="!skills.length" class="p-5 text-sm text-base-content/70">暂无 Skill</p>
       <article v-for="skill in skills" :key="skill.id" class="flex flex-wrap items-center justify-between gap-4 p-5">
         <div class="min-w-0 flex-1"><h2 class="wrap-anywhere font-semibold">{{ skill.name }}</h2><p class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ skill.description || '未提供描述' }}</p></div>
-        <div class="flex flex-wrap gap-2"><a class="btn btn-sm btn-ghost" :href="`/api/skills/download?id=${skill.id}`" download>下载</a><button class="btn btn-sm" :disabled="busy" @click="open(skill)">编辑</button><button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(skill, true)">删除</button></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span v-if="downloadError?.id === skill.id" class="text-sm text-error" role="alert">{{ downloadError.message }}</span>
+          <button class="btn btn-sm btn-ghost" :disabled="busy" @click="download(skill)">下载</button>
+          <button class="btn btn-sm" :disabled="busy" @click="open(skill)">编辑</button>
+          <button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(skill, true)">删除</button>
+        </div>
       </article>
     </section>
-    <FloatingAdd label="添加 Skill" :disabled="!skills || busy" @click="open()" />
+    <PageAdd label="添加 Skill" :disabled="!skills || busy" @click="open()" />
   </SettingsPage>
   <dialog ref="dialog" class="modal" aria-labelledby="skill-dialog-title" @cancel="busy && $event.preventDefault()">
     <form class="modal-box" @submit.prevent="submit">
@@ -75,7 +88,7 @@ async function submit() {
       <p v-if="deleting" class="mt-4">确定删除「{{ editing?.name }}」及其上传文件？</p>
       <fieldset v-else class="grid gap-4 pt-4" :disabled="busy">
         <label class="field-label">名称<input v-model.trim="name" class="input w-full" required maxlength="100"></label>
-        <label class="field-label">{{ editing ? '替换文件（可选）' : '上传文件或压缩包' }}<input ref="input" type="file" class="file-input w-full" :required="!editing" @change="fileChanged"><span class="text-sm font-normal text-base-content/70">单个文件最大 10 MB</span></label>
+        <label class="field-label">{{ editing ? '替换文件（可选）' : '上传文件或压缩包' }}<input ref="input" type="file" class="file-input w-full" :required="!editing" @change="fileChanged"><span class="text-sm font-normal text-base-content/70">最大 10 MB。压缩包先查根目录，再查唯一顶层文件夹中的 SKILL.md。</span></label>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
       <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn" :class="deleting ? 'btn-error' : 'btn-primary'" :disabled="busy">{{ deleting ? '删除' : '保存' }}</button></div>

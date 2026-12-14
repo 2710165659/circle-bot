@@ -1,4 +1,4 @@
-import type { DshIntegration } from '../mcps/dsh/DshIntegration.js'
+import type { DshIntegration, DshWorkspace } from '../mcps/dsh/DshIntegration.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { QQApi, QQApiError, QQEvents, QQGateway, QQMessages, QQWebhook, QQWebhookError } from '../qqbot-sdk/index.js'
 import type { ReceivedMessage } from '../qqbot-sdk/index.js'
@@ -9,11 +9,12 @@ import type { EventMode, ManagementStatus } from '../../shared/ManagementStatus.
 import type { LiveMessage } from '../../shared/LiveMessage.js'
 import { imageUrl } from '../../shared/imageUrl.js'
 import type { BotConfig as AccountConfig } from '../config/BotConfig.js'
-import type { AIConfig } from '../custom-agent/AIConfig.js'
-import type { BotConfig } from '../custom-agent/BotConfig.js'
-import { generateReply } from '../custom-agent/GroupAgent.js'
-import type { ChatEntry } from '../custom-agent/GroupAgent.js'
-import type { GroupAgent } from '../custom-agent/GroupAgent.js'
+import type { AIConfig, AISettings } from '../custom-agent/AIConfig.js'
+import type { BotConfig, BotEntry } from '../custom-agent/BotConfig.js'
+import { generateReply } from '../custom-agent/generateReply.js'
+import { workspacePrompt } from './workspacePrompt.js'
+import type { ConversationRun } from '../custom-agent/ConversationRun.js'
+import type { ChatEntry, GroupAgent } from '../custom-agent/GroupAgent.js'
 import { AgentTrajectory } from '../custom-agent/AgentTrajectory.js'
 import { contextReferences } from '../custom-agent/trajectoryContext.js'
 import type { MessageStore } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
@@ -53,23 +54,6 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
   let api = credentials ? new QQApi(credentials) : undefined
   const messages: Record<ReceivedMessage['kind'], LiveMessage[]> = { group: credentials ? store.recent(credentials.appId, 'group') : [], private: credentials ? store.recent(credentials.appId, 'private') : [] }
   const workspace = new WorkspaceIntegration(mcpConfig)
-  const skillSessions = new Map<string, Promise<string>>()
-  async function skillPrompt(scope: { appId: string; kind: 'group' | 'private'; target: string }, selected: NonNullable<ReturnType<BotConfig['resolve']>>) {
-    const enabledSkills = (await skillLibrary.list()).filter(skill => selected.skills.includes(skill.id))
-    if (!enabledSkills.length) return selected.prompt
-    const session = await dsh.ensure(scope)
-    if (!session) throw new Error('启用 Skill 需要可用的 DSH 工作区。')
-    const key = JSON.stringify([scope, session.sessionId, selected.skills])
-    let mounted = skillSessions.get(key)
-    if (!mounted) {
-      mounted = skillLibrary.mountWorkspace(selected.skills, session.path).then(() => session.path)
-      skillSessions.set(key, mounted)
-      void mounted.catch(() => { skillSessions.delete(key) })
-    }
-    await mounted
-    const catalog = enabledSkills.map(skill => ({ name: skill.name, description: skill.description, path: `skills/${skill.id}/SKILL.md` }))
-    return `${selected.prompt}\n\nAvailable skills: ${JSON.stringify(catalog)}\nRun these skills only through DSH tools such as dsh_send or dsh_new_session. Include the exact skills/<id>/SKILL.md path in the DSH task and ask DSH to read it before following its instructions. Supporting resources are relative to that SKILL.md. Do not run skill tasks in this Circle Bot agent.`
-  }
   function recordMessage(received: ReceivedMessage) {
     if (!credentials) return
     const { kind, targetOpenId, senderOpenId, message } = received
@@ -112,6 +96,22 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     if (credentials) updates.publish({ appId: credentials.appId, kind, target: message.conversation }, 'messages')
   }
 
+  async function runReply(bridge: QQBridge, model: AISettings, selected: BotEntry, ready: Promise<DshWorkspace | undefined>, history: ChatEntry[], count: number, run: ConversationRun) {
+    const { scope, messageRef, signal } = bridge.permission
+    const trajectory = new AgentTrajectory(store.trajectory, messageRef, contextReferences(history), () => updates.publish(scope, 'trajectory'))
+    const [prompt, deepSeek] = await Promise.all([workspacePrompt(ready, skillLibrary, selected), mcpConfig.deepSeekSettings()])
+    const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, deepSeek, dsh)
+    try {
+      await generateReply(model, history, signal, () => runtime.tools(signal), prompt, trajectory, count, run)
+      bridge.permission.check()
+    } catch (error) {
+      trajectory.failure(error, signal)
+      throw error
+    } finally {
+      run.cleanup(() => runtime.close())
+    }
+  }
+
   function handleMessage(received: ReceivedMessage) {
     const saved = recordMessage(received)
     if (!saved?.inserted || received.senderOpenId === latestAccount?.id) return
@@ -122,9 +122,11 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     const botId = latestAccount?.id ?? accountConfig.active?.account.id
     const appId = credentials!.appId
     const scope = { appId, kind: received.kind, target: received.targetOpenId }
-    void dsh.ensure(scope).catch(error => { groupAgent.error = error instanceof Error ? error.message : 'DSH workspace creation failed.' })
+    const ready = dsh.ensure(scope).catch(error => {
+      groupAgent.error = error instanceof Error ? error.message : 'DSH workspace creation failed.'
+      return undefined
+    })
     const mentionsBot = messageMentionsBot(received, botId)
-    restoreContext(scope, botId, saved.ref)
     if (!activeApi) return
     const createBridge = (signal: AbortSignal) => {
       const permission = new ConversationPermission(scope, activeApi, received.message.id, saved.ref, received.senderOpenId, signal, () => activeGeneration === generation && activeApi === api)
@@ -133,7 +135,6 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     const matchedCommand = commandText.match(/^\/(new|compile|compact|stop)$/)?.[1]
     const commandName = (matchedCommand === 'compile' ? 'compact' : matchedCommand) as 'new' | 'compact' | 'stop' | undefined
     const selectedBot = () => botConfig.resolve(received.kind, received.targetOpenId)
-    const groups = () => selectedBot() ? [selectedBot()!.id] : []
     if (commandName && (received.kind !== 'group' || mentionsBot) && botConfig.commandEnabled(commandName, selectedBot())) {
       if (commandName === 'stop') {
         groupAgent.cancel(scope, false)
@@ -152,7 +153,6 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
       void groupAgent.command(scope, async (history, signal) => {
         const bridge = createBridge(signal)
         if (commandName === 'new') {
-          for (const key of skillSessions.keys()) if (key.startsWith(JSON.stringify([scope]).slice(0, -1) + ',')) skillSessions.delete(key)
           store.resetContext(scope, saved.ref)
           await dsh.cancel(scope)
           await bridge.send({ text: '已开启新对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '新对话已开启，确认消息发送失败。' })
@@ -168,7 +168,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
         }
         let summary: string
         try {
-          const transcript = history.map(({ role, text, timestamp }) => ({ role, text, timestamp }))
+          const transcript = history.filter(entry => !entry.contextPrompt).map(entry => entry.message ?? { role: entry.role, text: entry.text, timestamp: entry.timestamp })
           const input: typeof history = model.multimodal ? history : [{ role: 'user', text: JSON.stringify(transcript), timestamp: Date.now() }]
           summary = await generateReply(model, input, signal, undefined,
             '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。', trajectory)
@@ -205,38 +205,15 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
       quote,
     })
     void groupAgent.enqueue(scope, { text: context, ref: saved.ref, imageUrls: current.images.map(image => image.url) }, async (history, signal, newInputCount, run) => {
-      const model = selected.modelId ? aiConfig.get(selected.modelId) : undefined
-      if (!model) return []
       const bridge = createBridge(signal)
-      const trajectory = new AgentTrajectory(store.trajectory, saved.ref, contextReferences(history), () => updates.publish(scope, 'trajectory'))
-      const userGroups = groups()
-      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, await mcpConfig.deepSeekSettings(), dsh)
       try {
-        await generateReply(model, history, signal, () => runtime.tools(signal), await skillPrompt(scope, selected), trajectory, newInputCount, run)
-        bridge.permission.check()
+        await runReply(bridge, activeModel, selected, ready, history, newInputCount, run)
       } catch (error) {
-        trajectory.failure(error, signal)
         if (!bridge.sent.length) throw error
         groupAgent.error = '部分消息发送成功，后续处理失败。'
-      } finally {
-        run.cleanup(() => runtime.close())
       }
       return []
     })
-  }
-
-  function restoreContext(scope: { appId: string; kind: 'group' | 'private'; target: string }, botId?: string, excludeRef?: string) {
-    const after = store.contextReset(scope, botId)
-    const items = store.query(scope, { limit: 100, after, contextOnly: true, excludeRef }, botId).messages
-    const history: ChatEntry[] = items.flatMap<ChatEntry>(item => item.direction === 'received'
-      ? [{ role: 'user' as const, text: JSON.stringify({ name: item.name, ref: item.ref, time: item.time, member_openid: item.member_openid, text: item.text, mentions: item.mentions, quote: item.quote }), timestamp: Date.parse(item.time) || Date.now(), ref: item.ref }]
-      : [])
-    groupAgent.restore(scope, history)
-  }
-
-  function restoreStoredContexts(appId: string | undefined, botId?: string) {
-    if (!appId) return
-    for (const scope of store.scopes(appId)) restoreContext(scope, botId)
   }
 
   let onEvent = QQEvents.receiver(handleMessage)
@@ -251,7 +228,6 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
   let accountError: string | undefined
   let checkedAt = ''
   let refresh: Promise<void> | undefined
-  restoreStoredContexts(credentials?.appId, latestAccount?.id)
 
   dsh.start(async (scope, result) => {
     if (scope.appId !== credentials?.appId || !api) throw new Error('The QQ account for the DSH result is unavailable.')
@@ -271,17 +247,13 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
       executed = true
       const permission = new ConversationPermission(scope, activeApi, received.id, received.ref, received.sender, signal, () => activeGeneration === generation && activeApi === api)
       const bridge = new QQBridge(permission, store, { id: botId ?? '', name: latestAccount?.username ?? 'AI', avatar: latestAccount?.avatar }, message => appendMessage(scope.kind, message), schedules, false, workspace)
-      const trajectory = new AgentTrajectory(store.trajectory, received.ref, contextReferences(history), () => updates.publish(scope, 'trajectory'))
-      const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, await mcpConfig.deepSeekSettings(), dsh)
       try {
-        await generateReply(model, history, signal, () => runtime.tools(signal), await skillPrompt(scope, selected), trajectory, count, run)
-        permission.check()
+        await runReply(bridge, model, selected, dsh.ensure(scope), history, count, run)
         return []
       } catch (error) {
-        trajectory.failure(error, signal)
         failure = error
         throw error
-      } finally { run.cleanup(() => runtime.close()) }
+      }
     }, 'system')
     if (failure) throw failure
     if (!executed || activeGeneration !== generation) throw new Error('DSH result delivery was interrupted.')
@@ -328,7 +300,6 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     messages.private.length = 0
     messages.group.push(...store.recent(nextCredentials.appId, 'group'))
     messages.private.push(...store.recent(nextCredentials.appId, 'private'))
-    restoreStoredContexts(nextCredentials.appId, account.id)
     const activeGeneration = generation
     onEvent = QQEvents.receiver(message => {
       if (generation === activeGeneration) handleMessage(message)
