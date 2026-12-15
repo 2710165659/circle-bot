@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { maxMemoryLength } from '../../../shared/conversationData.js'
 import type { ConversationData } from '../../storage/ConversationData.js'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 
 const id = z.uuid()
-const content = z.string().trim().min(1).max(600)
+const content = z.string().trim().min(1).max(maxMemoryLength)
 const empty = z.strictObject({})
 const byId = z.strictObject({ id })
 const addMemory = z.strictObject({ content })

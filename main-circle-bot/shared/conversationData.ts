@@ -1,3 +1,6 @@
+export const maxMemoryLength = 600
+export const maxMemories = 32
+
 export interface Memory {
   id: string
   content: string

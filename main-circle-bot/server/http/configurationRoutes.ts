@@ -1,4 +1,6 @@
 import { fetchModels } from '../custom-agent/fetchModels.js'
+import { z } from 'zod'
+import { maxMemories, maxMemoryLength } from '../../shared/conversationData.js'
 import { generateReply } from '../custom-agent/generateReply.js'
 import { connectRemote, listTools } from '../mcps/qqbot-mcp-bridge/MCPRuntime.js'
 import { maxSkillBytes, SkillFormatError } from '../storage/skillArchive.js'
@@ -8,8 +10,66 @@ import type { ManagementServices } from './management.js'
 
 type Serialize = <T>(action: () => Promise<T>) => Promise<T>
 
+const conversationScope = z.strictObject({
+  appId: z.string().min(1), kind: z.enum(['group', 'private']), target: z.string().min(1),
+})
+const memoryContent = z.string().trim().min(1).max(maxMemoryLength)
+const memoryVersion = conversationScope.extend({ id: z.uuid(), updatedAt: z.int().nonnegative() })
+const saveMemory = z.union([
+  conversationScope.extend({ content: memoryContent }),
+  memoryVersion.extend({ content: memoryContent }),
+])
+const saveTask = conversationScope.extend({
+  id: z.uuid().optional(), prompt: z.string().trim().min(1).max(4000), at: z.iso.datetime({ offset: true }),
+})
+const deleteTask = conversationScope.extend({ id: z.uuid(), status: z.enum(['pending', 'completed', 'failed']) })
+
 export async function configurationRoutes(request: IncomingMessage, response: ServerResponse, url: URL, services: ManagementServices, serialize: Serialize) {
   const { aiConfig, botRuntimeConfig, bot, directory, mcpConfig, skillLibrary } = services
+  if (url.pathname === '/api/memories' || url.pathname === '/api/memories/delete') return serialize(async () => {
+    if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交记忆。' })
+    const schema = url.pathname === '/api/memories/delete' ? memoryVersion : saveMemory
+    let body: unknown
+    try { body = JSON.parse((await rawBody(request)).toString('utf8')) } catch { return json(response, 400, { error: '记忆格式错误。' }) }
+    const result = schema.safeParse(body)
+    if (!result.success) return json(response, 400, { error: `请选择会话并填写 1 至 ${maxMemoryLength} 字的记忆。` })
+    const memory = result.data
+    const { appId, kind, target } = memory
+    if (appId !== bot.appId()) return json(response, 409, { error: '机器人已切换，请刷新列表。' })
+    if (!directory.has(appId, kind, target)) return json(response, 404, { error: '当前机器人找不到该会话。' })
+    const scope = { appId, kind, target }
+    const { data } = services.store
+    try {
+      if (!('id' in memory)) return json(response, 200, data.addMemory(scope, memory.content))
+      if ('content' in memory) return json(response, 200, data.updateMemory(scope, memory.id, memory.content, memory.updatedAt))
+      return json(response, 200, data.deleteMemory(scope, memory.id, memory.updatedAt))
+    } catch (error) {
+      if (!(error instanceof Error) || 'code' in error) throw error
+      const message = 'id' in memory ? '记忆已更新或删除，请刷新列表后重试。' : `每个会话最多保存 ${maxMemories} 条记忆，请先合并或删除已有记忆。`
+      return json(response, 409, { error: message })
+    }
+  })
+  if (url.pathname === '/api/model-tasks' || url.pathname === '/api/model-tasks/delete') return serialize(async () => {
+    if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交任务。' })
+    const schema = url.pathname === '/api/model-tasks/delete' ? deleteTask : saveTask
+    let body: unknown
+    try { body = JSON.parse((await rawBody(request)).toString('utf8')) } catch { return json(response, 400, { error: '任务格式错误。' }) }
+    const task = schema.safeParse(body)
+    if (!task.success) return json(response, 400, { error: '请检查会话、执行时间和任务内容。' })
+    const { appId, kind, target, id } = task.data
+    if (appId !== bot.appId()) return json(response, 409, { error: '机器人已切换，请刷新列表。' })
+    const scope = { appId, kind, target }
+    if (!id && !directory.has(appId, kind, target)) {
+      return json(response, 404, { error: '当前机器人找不到该会话。' })
+    }
+    try {
+      if ('status' in task.data) return json(response, 200, services.store.data.deleteTask(scope, task.data.id, task.data.status))
+      if (Date.parse(task.data.at) <= Date.now()) return json(response, 400, { error: '请选择未来的执行时间。' })
+      return json(response, 200, services.store.data.saveTask(scope, task.data.prompt, task.data.at, id))
+    } catch {
+      return json(response, 409, { error: '任务已变更或不存在，请刷新列表后重试。' })
+    }
+  })
   if (url.pathname === '/api/skills' || url.pathname === '/api/skills/delete') return serialize(async () => {
     try {
       const body = JSON.parse((await rawBody(request, Math.ceil(maxSkillBytes / 3) * 4 + 4096)).toString('utf8'))

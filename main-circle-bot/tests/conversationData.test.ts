@@ -10,6 +10,22 @@ import { ModelContextStore } from '../server/storage/ModelContextStore.js'
 const group = { appId: '123', kind: 'group' as const, target: 'same' }
 const otherScopes = [{ ...group, kind: 'private' as const }, { ...group, target: 'other' }, { ...group, appId: '456' }]
 
+test('a stale management draft cannot overwrite or delete a memory changed by the model', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationData(db)
+  const { id } = store.addMemory(group, 'initial')
+  const [draft] = store.memories(group)
+  callMemoryTool(store, group, 'memory_update', { id, content: 'new preference' })
+  assert.throws(() => store.updateMemory(group, id, 'stale', draft.updatedAt))
+  assert.throws(() => store.deleteMemory(group, id, draft.updatedAt))
+  const [current] = store.memories(group)
+  assert.equal(current.content, 'new preference')
+  store.updateMemory(group, id, 'edited', current.updatedAt)
+  store.deleteMemory(group, id, store.memories(group)[0].updatedAt)
+  assert.deepEqual(store.memories(group), [])
+})
+
 test('memory changes and pending wake-ups stay within the server-assigned scope', t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
@@ -46,6 +62,11 @@ test('memory changes and pending wake-ups stay within the server-assigned scope'
   task('task_create', { prompt: 'cancel', at: new Date(due).toISOString() })
   task('task_delete', { id: store.tasks(group)[0].id })
   assert.equal(store.tasks(group).length, 1)
+  assert.throws(() => task('task_delete', { id: taskId }))
+  assert.throws(() => store.deleteTask(group, taskId, 'failed'))
+  assert.throws(() => store.deleteTask(otherScopes[0], taskId, 'completed'))
+  store.deleteTask(group, taskId, 'completed')
+  assert.deepEqual(store.tasks(group), [])
 })
 
 test('model context persists a single refreshed memory message after the system prompt', async t => {

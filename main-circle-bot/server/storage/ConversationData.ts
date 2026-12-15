@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Memory, ModelTask } from '../../shared/conversationData.js'
+import { maxMemories, type Memory, type ModelTask } from '../../shared/conversationData.js'
 import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
 function key({ appId, kind, target }: ConversationScope) {
@@ -33,21 +33,23 @@ export class ConversationData {
   addMemory(scope: ConversationScope, content: string) {
     const id = randomUUID()
     const result = this.db.prepare(`INSERT INTO memories SELECT ?,?,?,?,?,?
-      WHERE (SELECT count(*) FROM memories WHERE app_id=? AND kind=? AND target=?) < 32`)
-      .run(id, ...key(scope), content, Date.now(), ...key(scope))
+      WHERE (SELECT count(*) FROM memories WHERE app_id=? AND kind=? AND target=?) < ?`)
+      .run(id, ...key(scope), content, Date.now(), ...key(scope), maxMemories)
     if (!result.changes) throw new Error('Memory is full. Merge or delete an existing entry first.')
     return { id }
   }
 
-  updateMemory(scope: ConversationScope, id: string, content: string) {
-    const result = this.db.prepare('UPDATE memories SET content=?,updated_at=? WHERE id=? AND app_id=? AND kind=? AND target=?')
-      .run(content, Date.now(), id, ...key(scope))
+  updateMemory(scope: ConversationScope, id: string, content: string, updatedAt?: number) {
+    const result = this.db.prepare(`UPDATE memories SET content=?,updated_at=max(?,updated_at+1)
+      WHERE id=? AND app_id=? AND kind=? AND target=? AND updated_at=coalesce(?,updated_at)`)
+      .run(content, Date.now(), id, ...key(scope), updatedAt ?? null)
     if (!result.changes) throw new Error('Memory not found in this conversation.')
     return { id, updated: true }
   }
 
-  deleteMemory(scope: ConversationScope, id: string) {
-    const result = this.db.prepare('DELETE FROM memories WHERE id=? AND app_id=? AND kind=? AND target=?').run(id, ...key(scope))
+  deleteMemory(scope: ConversationScope, id: string, updatedAt?: number) {
+    const result = this.db.prepare(`DELETE FROM memories WHERE id=? AND app_id=? AND kind=? AND target=?
+      AND updated_at=coalesce(?,updated_at)`).run(id, ...key(scope), updatedAt ?? null)
     if (!result.changes) throw new Error('Memory not found in this conversation.')
     return { id, deleted: true }
   }
@@ -75,9 +77,9 @@ export class ConversationData {
     return { id: taskId, at }
   }
 
-  deleteTask(scope: ConversationScope, id: string) {
-    const result = this.db.prepare(`DELETE FROM model_tasks WHERE id=? AND app_id=? AND kind=? AND target=? AND status='pending'`).run(id, ...key(scope))
-    if (!result.changes) throw new Error('Pending task not found in this conversation.')
+  deleteTask(scope: ConversationScope, id: string, status: Exclude<ModelTask['status'], 'running'> = 'pending') {
+    const result = this.db.prepare(`DELETE FROM model_tasks WHERE id=? AND app_id=? AND kind=? AND target=? AND status=?`).run(id, ...key(scope), status)
+    if (!result.changes) throw new Error('Task not found in this conversation or its status has changed.')
     return { id, deleted: true }
   }
 

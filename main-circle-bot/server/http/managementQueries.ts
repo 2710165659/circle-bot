@@ -54,7 +54,7 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
   if (url.pathname === '/api/mcp/tools') return json(response, 200, { tools: qqTools.map(({ name, description }) => ({ name, description })) })
   if (url.pathname === '/api/conversation-contacts') {
     const appId = bot.appId()
-    return json(response, 200, { contacts: appId ? directory.list(appId) : [] })
+    return json(response, 200, { appId, contacts: appId ? directory.list(appId) : [] })
   }
   if (url.pathname === '/api/mcp') return json(response, 200, mcpConfig.publicSettings())
   if (url.pathname === '/api/mcp/deepseek') return json(response, 200, await mcpConfig.publicDeepSeekSettings())
@@ -72,6 +72,7 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
   })
   if (url.pathname === '/api/memories' || url.pathname === '/api/model-tasks') {
     const appId = bot.appId()
+    if (url.searchParams.has('appId') && url.searchParams.get('appId') !== appId) return json(response, 409, { error: '机器人已切换，请刷新列表。' })
     const kind = url.searchParams.get('kind')
     const target = url.searchParams.get('target')
     if (url.pathname === '/api/model-tasks' && !kind && !target) return json(response, 200, appId ? store.data.tasks({ appId }) : [])

@@ -50,9 +50,13 @@ export class ConversationDirectory {
     }))
   }
 
+  has(appId: string, kind: ConversationKind, id: string) {
+    return !!this.db.prepare(`SELECT 1 FROM messages WHERE app_id=? AND kind=? AND target=? AND direction='received'
+      AND COALESCE(json_extract(raw, '$.author.bot'), 0)=0 LIMIT 1`).get(appId, kind, id)
+  }
+
   setRemark(appId: string, kind: ConversationKind, id: string, remark: string) {
-    const exists = this.db.prepare("SELECT 1 FROM messages WHERE app_id=? AND kind=? AND target=? AND direction='received' LIMIT 1").get(appId, kind, id)
-    if (!exists) return false
+    if (!this.has(appId, kind, id)) return false
     if (remark) this.db.prepare(`INSERT INTO conversation_labels (app_id,kind,target,remark) VALUES (?, ?, ?, ?)
       ON CONFLICT(app_id,kind,target) DO UPDATE SET remark=excluded.remark`).run(appId, kind, id, remark)
     else this.db.prepare("DELETE FROM conversation_labels WHERE app_id=? AND kind=? AND target=?").run(appId, kind, id)
