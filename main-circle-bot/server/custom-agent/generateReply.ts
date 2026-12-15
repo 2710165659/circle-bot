@@ -8,6 +8,7 @@ import { streamSimple as streamCompletions } from '@earendil-works/pi-ai/api/ope
 import { streamSimple as streamResponses } from '@earendil-works/pi-ai/api/openai-responses'
 import { streamSimple as streamClaude } from '@earendil-works/pi-ai/api/anthropic-messages'
 import { streamSimple as streamGemini } from '@earendil-works/pi-ai/api/google-generative-ai'
+import { reasoningLevels } from '../../shared/modelProfile.js'
 import { aiProvider } from '../../shared/AIProviders.js'
 import type { AISettings } from './AIConfig.js'
 import { loadConversationImages } from './conversationImages.js'
@@ -19,8 +20,14 @@ import type { ChatEntry } from './GroupAgent.js'
 export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length, run?: ConversationRun): Promise<string> {
   const provider = aiProvider(settings.protocol)
   const model: Model<typeof provider.api> = {
-    id: settings.model, name: settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
-    reasoning: settings.reasoning !== 'off', input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: settings.maxContext, maxTokens: settings.maxTokens,
+    id: settings.model, name: settings.modelName || settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
+    reasoning: !!settings.reasoningEfforts || settings.reasoning !== 'off',
+    thinkingLevelMap: settings.reasoningEfforts && Object.fromEntries(reasoningLevels.map(level => {
+      const value = settings.reasoningEfforts?.[level]
+      return [level, value === undefined ? null : value ?? undefined]
+    })),
+    input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: settings.maxContext, maxTokens: settings.maxTokens,
+    compat: provider.api === 'openai-completions' && settings.options?.maxTokensField ? { maxTokensField: settings.options.maxTokensField } : undefined,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     headers: provider.id === 'xiaomi' && settings.apiKey ? { 'api-key': settings.apiKey } : undefined,
   }
@@ -42,21 +49,10 @@ export async function generateReply(settings: AISettings, history: readonly Chat
   }
   const result = await runAgentLoop([], { messages }, {
     model, apiKey: settings.apiKey || 'unused', maxTokens: settings.maxTokens, maxRetries: 0, timeoutMs: settings.timeoutSeconds * 1000,
-    temperature: settings.temperature,
+    cacheRetention: settings.options?.cacheRetention,
     disableContinuation: true,
     finishTurn: run ? () => ({ action: 'end' }) : undefined,
     reasoning: settings.reasoning === 'off' ? undefined : settings.reasoning,
-    onPayload: payload => {
-      const body = payload as Record<string, unknown>
-      const customTarget = provider.api === 'google-generative-ai' ? body.config as Record<string, unknown> : body
-      Object.assign(customTarget, settings.parameters)
-      if (settings.topP !== undefined) {
-        if (provider.api === 'google-generative-ai') {
-          customTarget.topP = settings.topP
-        } else body.top_p = settings.topP
-      }
-      return body
-    },
     convertToLlm: entries => entries.filter((entry): entry is Message => ['system', 'user', 'assistant', 'toolResult'].includes(entry.role)),
     prepareRequest: tools || prompt || run ? async ({ context }) => {
       signal.throwIfAborted()

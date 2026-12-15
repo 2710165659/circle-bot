@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { defaultOptions, defaultMaxTokens, defaultContextWindow, reasoningLevels, type Reasoning, type ReasoningEfforts, type ModelOptions } from '../../shared/modelProfile.js'
 import { dataDirectory } from '../config/paths.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -10,16 +12,48 @@ export interface AISettings {
   protocol: AIProtocol
   baseUrl: string
   model: string
+  modelName?: string
+  reasoningEfforts?: ReasoningEfforts
   name: string
   apiKey: string
   maxTokens: number
   maxContext: number
-  temperature?: number
-  topP?: number
-  reasoning: 'off' | 'low' | 'medium' | 'high'
+  reasoning: Reasoning
+  options?: ModelOptions
   timeoutSeconds: number
-  parameters: Record<string, unknown>
   multimodal?: boolean
+}
+
+const effortsSchema = z.partialRecord(z.enum(reasoningLevels), z.string().trim().min(1).max(128).nullable())
+const retryCodes = z.array(z.string().trim().min(1).max(128)).min(1).refine(codes => new Set(codes).size === codes.length)
+const duration = z.number().int().positive().max(2147483647)
+const backoff = z.object({ initialDelayMs: duration, maxDelayMs: duration, jitterRatio: z.number().min(0).max(1) })
+  .refine(value => value.initialDelayMs <= value.maxDelayMs)
+const optionsSchema = z.object({
+  streamIdleTimeoutMs: duration,
+  cacheRetention: z.enum(['none', 'short', 'long']),
+  maxTokensField: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
+  retryPolicy: z.discriminatedUnion('mode', [
+    z.object({ mode: z.literal('normal'), maxRetries: z.number().int().nonnegative(), retryableCodes: retryCodes.optional(), backoff }),
+    z.object({ mode: z.literal('always'), backoff }),
+  ]),
+})
+
+function nativeProfile(entry: AISettings) {
+  const { maxTokensField, ...options } = entry.options ?? defaultOptions()
+  const api = aiProvider(entry.protocol).api
+  return {
+    ...options,
+    api, baseURL: entry.baseUrl, displayName: entry.name || entry.model,
+    apiKeyEnv: 'CIRCLE_MODEL_' + entry.id.replaceAll('-', '_'),
+    timeoutMs: entry.timeoutSeconds * 1000,
+    reasoning: entry.reasoning,
+    models: [{
+      id: entry.model, name: entry.modelName || entry.model, contextWindow: entry.maxContext, maxTokens: entry.maxTokens,
+      input: entry.multimodal ? ['text', 'image'] : ['text'], reasoningEfforts: entry.reasoningEfforts ?? false,
+      compat: api === 'openai-completions' && maxTokensField ? { maxTokensField } : undefined,
+    }],
+  }
 }
 
 export class AIConfig {
@@ -30,7 +64,9 @@ export class AIConfig {
     try {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
       if (!Array.isArray(saved)) throw new Error('模型配置格式错误。')
-      this.entries = saved.map(value => this.parse(value))
+      const migrate = saved.some(value => !value.profile)
+      this.entries = saved.map(value => this.parse(value.profile ? value : { ...value, maxTokens: defaultMaxTokens, maxContext: defaultContextWindow, timeoutSeconds: 300, reasoning: 'off', options: defaultOptions() }))
+      if (migrate) await this.save(this.entries)
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
   }
 
@@ -48,31 +84,36 @@ export class AIConfig {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('API 地址需要使用 HTTP 或 HTTPS，且不包含认证信息、查询参数。')
     const model = input.model.trim()
     const name = typeof input.name === 'string' ? input.name.trim() : ''
-    if (name.length > 100) throw new Error('名称不能超过 100 个字符。')
+    const modelName = typeof input.modelName === 'string' ? input.modelName.trim() : ''
+    if (name.length > 100 || modelName.length > 100) throw new Error('名称不能超过 100 个字符。')
     if (model.length > 256 || (requireModel && !model) || input.apiKey.length > 8192) throw new Error('请填写有效的模型。')
-    const maxTokens = input.maxTokens ?? 10_000
-    const timeoutSeconds = input.timeoutSeconds ?? 60
-    const temperature = input.temperature
-    const topP = input.topP
+    const maxTokens = input.maxTokens ?? defaultMaxTokens
+    const timeoutSeconds = input.timeoutSeconds ?? 300
     const reasoning = input.reasoning ?? 'off'
     const multimodal = input.multimodal ?? false
     if (typeof multimodal !== 'boolean') throw new Error('多模态配置无效。')
-    if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 1_000_000) throw new Error('最大输出 tokens 需要是 1 到 1000000 的整数。')
-    const maxContext = input.maxContext ?? (/gpt/i.test(model) ? 256_000 : 1_000_000)
-    if (typeof maxContext !== 'number' || !Number.isInteger(maxContext) || maxContext < 1 || maxContext > 1_000_000) throw new Error('最大上下文 tokens 需要是 1 到 1000000 的整数。')
-    if (typeof timeoutSeconds !== 'number' || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600) throw new Error('超时需要是 1 到 600 秒的整数。')
-    if (temperature !== undefined && (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2)) throw new Error('Temperature 需要在 0 到 2 之间。')
-    if (topP !== undefined && (typeof topP !== 'number' || !Number.isFinite(topP) || topP < 0 || topP > 1)) throw new Error('Top P 需要在 0 到 1 之间。')
-    if (!['off', 'low', 'medium', 'high'].includes(String(reasoning))) throw new Error('请选择有效的思考强度。')
-    const parameters = input.parameters ?? {}
-    if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > 16_384) throw new Error('自定义参数需要是 JSON 对象。')
-    const reserved = new Set(['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions', 'tools', 'tool_choice', 'toolChoice', 'toolConfig', 'model', 'stream', 'stream_options', 'previous_response_id', 'conversation', 'cachedContent', 'cached_content', 'context_management', '__proto__', 'constructor', 'prototype', 'generationConfig', 'generation_config', 'config', 'httpOptions', 'abortSignal', 'maxOutputTokens', 'topP', 'thinkingConfig', 'max_tokens', 'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'thinking', 'reasoning', 'reasoning_effort'])
-    if (Object.keys(parameters).some(key => reserved.has(key))) throw new Error('自定义参数包含受管理字段，请使用上方对应设置。')
+    if (typeof maxTokens !== 'number' || !Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error('最大输出 tokens 需要是正整数。')
+    const maxContext = input.maxContext ?? defaultContextWindow
+    if (typeof maxContext !== 'number' || !Number.isSafeInteger(maxContext) || maxContext < 1) throw new Error('最大上下文 tokens 需要是正整数。')
+    if (typeof timeoutSeconds !== 'number' || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 2147483) throw new Error('超时需要是 1 到 2147483 秒的整数。')
+    if (!reasoningLevels.includes(reasoning as Reasoning) || (provider.api === 'google-generative-ai' && reasoning === 'max')) throw new Error('请选择有效的思考强度。')
+    const declared = input.reasoningEfforts ?? (reasoning === 'off' ? undefined : { [String(reasoning)]: reasoning })
+    let reasoningEfforts: ReasoningEfforts | undefined
+    if (declared !== undefined) {
+      const result = effortsSchema.safeParse(declared)
+      if (!result.success || !Object.hasOwn(result.data, String(reasoning))) throw new Error('默认思考强度必须在推理档位中。')
+      const levels = Object.entries(result.data)
+      if (!levels.some(([level]) => level !== 'off') || levels.some(([level, value]) => level !== 'off' && !value)) throw new Error('请设置推理档位及对应的 API 参数值。')
+      if (provider.api === 'google-generative-ai' && levels.some(([level, value]) => level === 'max' || level === 'off' || level !== value)) throw new Error('Gemini 仅支持 minimal 到 xhigh，参数值应与档位相同。')
+      reasoningEfforts = result.data
+    }
+    const options = optionsSchema.safeParse(input.options ?? defaultOptions())
+    if (!options.success) throw new Error('请检查请求参数。重试错误码应唯一，初始延迟应小于或等于最大延迟。')
     const baseUrl = url.href.replace(/\/$/, '')
     const saved = this.entries.find(entry => entry.id === id)
     const apiKey = input.apiKey.trim() || (saved?.protocol === provider.id && saved.baseUrl === baseUrl ? saved.apiKey : '')
     if (!apiKey) throw new Error('请填写 API Key。')
-    return { id, protocol: provider.id, baseUrl, model, name, apiKey, maxTokens, maxContext, temperature, topP, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], parameters: parameters as Record<string, unknown>, multimodal }
+    return { id, modelName, reasoningEfforts, options: options.data, protocol: provider.id, baseUrl, model, name, apiKey, maxTokens, maxContext, timeoutSeconds, reasoning: reasoning as AISettings['reasoning'], multimodal }
   }
 
   parseInput(value: unknown, requireModel = true) { return this.parse(value, requireModel) }
@@ -82,7 +123,7 @@ export class AIConfig {
     await mkdir(directory, { recursive: true })
     const temporary = resolve(directory, `.ai-${randomUUID()}.tmp`)
     try {
-      await writeFile(temporary, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+      await writeFile(temporary, JSON.stringify(settings.map(entry => ({ ...entry, profile: nativeProfile(entry) })), null, 2) + '\n', { mode: 0o600, flag: 'wx' })
       await rename(temporary, this.file)
       this.entries = settings
     } finally { await rm(temporary, { force: true }) }

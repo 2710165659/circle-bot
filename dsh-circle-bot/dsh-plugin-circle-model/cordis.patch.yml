@@ -1,5 +1,11 @@
-- id: llm-pi-ai
-  disabled: true
+- id: web-search-deepseek
+  config:
+    apiKeyEnv: CIRCLE_DEEPSEEK_API_KEY
+
+- id: web-deepseek-api
+  config:
+    searchApiKeyEnv: CIRCLE_DEEPSEEK_API_KEY
+    fetchApiKeyEnv: CIRCLE_DEEPSEEK_API_KEY
 
 - id: agent-default-model
   disabled: true

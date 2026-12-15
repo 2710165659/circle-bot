@@ -5,7 +5,8 @@
   disabled: true
 
 - id: ui-settings-models
-  disabled: true
+  config:
+    credentialOnboarding: false
 
 - id: ui-agent-preset
   disabled: true

@@ -139,7 +139,7 @@ export class DshWebProxy {
     try {
       await this.admitBrowser()
       const { target, headers } = this.target(req)
-      const upstream = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, { method: req.method, headers: this.headers(req, target, headers) }, incoming => {
+      const upstream = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, { method: req.method, agent: false, headers: this.headers(req, target, headers) }, incoming => {
         const responseHeaders = { ...incoming.headers }
         for (const name of [...hopHeaders, 'set-cookie']) delete responseHeaders[name]
         responseHeaders['cache-control'] = 'no-store'
@@ -154,7 +154,7 @@ export class DshWebProxy {
       })
       upstream.on('error', () => { if (!res.headersSent) this.fail(res, 502, '无法连接 DSH，请检查地址、令牌和服务状态。'); else res.destroy() })
       req.on('aborted', () => upstream.destroy())
-      res.once('close', () => upstream.destroy())
+      res.once('close', () => { if (!res.writableFinished) upstream.destroy() })
       req.pipe(upstream)
     } catch { this.fail(res, 502, 'DSH 代理配置无效，请检查地址。') }
   }

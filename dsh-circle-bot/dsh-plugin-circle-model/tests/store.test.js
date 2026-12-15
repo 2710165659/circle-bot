@@ -29,7 +29,7 @@ test('models sync without exposing secrets, persist routes and distinguish ident
   await writeFile(file, JSON.stringify([{ id: 'a', model: 'updated', apiKey: 'changed' }]))
   await restored.refresh()
   assert.equal(restored.selection().model, 'updated')
-  assert.throws(() => restored.selection(join(directory, 'chat', 'private-123-same-target')), /模型/)
+  assert.throws(() => restored.selection(join(directory, 'chat', 'private-123-same-target')), /default model/)
 })
 
 test('new management installations can start without any saved models', async t => {

@@ -30,7 +30,7 @@ test('full model loop handles interruption while tool is unresolved, then reques
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { toolDone.resolve(); server.closeAllConnections(); server.close() })
-  const settings: AISettings = { id: 'test', protocol: 'openai-completions', baseUrl: `http://127.0.0.1:${(server.address() as any).port}/v1`, model: 'test-model', name: 'test', apiKey: 'test', maxTokens: 1000, maxContext: 10000, reasoning: 'off', timeoutSeconds: 10, parameters: {} }
+  const settings: AISettings = { id: 'test', protocol: 'openai-completions', baseUrl: `http://127.0.0.1:${(server.address() as any).port}/v1`, model: 'test-model', name: 'test', apiKey: 'test', maxTokens: 1000, maxContext: 10000, reasoning: 'off', timeoutSeconds: 10 }
   const tools: AgentTool[] = [{ name: 'slow_tool', label: 'slow', description: 'slow tool', parameters: { type: 'object', properties: {} }, execute: async () => { toolStarted.resolve(); await toolDone.promise; return { content: [{ type: 'text', text: 'slow-result' }], details: undefined } } }]
   const agent = new GroupAgent()
   const scope = { appId: 'app', kind: 'private' as const, target: 'user' }

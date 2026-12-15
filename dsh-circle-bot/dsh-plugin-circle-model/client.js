@@ -44,7 +44,28 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-model', factory: re
             h('button', { type: 'submit', disabled: busy || saved === JSON.stringify({ defaultModel: data.defaultModel, overrides: data.overrides }) }, busy ? '保存中…' : '保存'))))
   }
   return { inject: ['slots'], apply(ctx) {
-    ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'circle-model', order: 10, label: () => '模型' }, ModelSettings))
+    ctx.effect(() => {
+      let active
+      let unsubscribe
+      const bind = key => {
+        if (key !== 'settings.section') return
+        const section = ctx.slots.entries(key).find(entry => entry.options.id === 'models')
+        if (active === section) return
+        active = section
+        unsubscribe?.()
+        const store = section?.inject?.().controller.store
+        if (!store) return
+        const lock = () => {
+          if (store.getSnapshot().writable) store.update(state => { state.writable = false })
+        }
+        lock()
+        unsubscribe = store.subscribe(lock)
+      }
+      const off = ctx.on('slots/changed', bind)
+      bind('settings.section')
+      return () => { off(); unsubscribe?.() }
+    })
+    ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'circle-model', order: 12, label: () => '工作区分配' }, ModelSettings))
   } }
 } })
 

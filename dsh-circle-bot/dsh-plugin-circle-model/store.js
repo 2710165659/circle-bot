@@ -1,5 +1,5 @@
 import { readFile, mkdir, writeFile, rename } from 'node:fs/promises'
-import { join, resolve, isAbsolute } from 'node:path'
+import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export class ModelStore {
@@ -9,15 +9,24 @@ export class ModelStore {
   writes = Promise.resolve()
 
   constructor(data, home) {
-    if (!data || !home || !isAbsolute(data) || !isAbsolute(home)) throw new Error('Absolute CIRCLE_DATA_DIR and DSH_HOME are required.')
-    this.data = data
-    this.home = home
-    this.file = join(home, 'circle-bot', 'models.json')
+    if (!data || !home) throw new Error('CIRCLE_DATA_DIR and DSH_HOME are required.')
+    this.data = resolve(data)
+    this.home = resolve(home)
+    this.file = join(this.home, 'circle-bot', 'models.json')
   }
 
   async load() {
     try { this.settings = JSON.parse(await readFile(this.file, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
     await this.refresh()
+  }
+
+  async webSettings() {
+    try {
+      const settings = JSON.parse(await readFile(join(this.data, 'config', 'mcp.json'), 'utf8'))
+      return settings.deepSeek
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
   }
 
   async refresh() {
@@ -32,7 +41,7 @@ export class ModelStore {
     const workspace = path && this.workspaces.find(item => resolve(item.path) === resolve(path))
     const id = this.settings.overrides.find(item => workspace && item.workspaceId === workspace.workspaceId)?.modelId || this.settings.defaultModel || this.models[0]?.id
     const model = this.models.find(item => item.id === id)
-    if (!model) throw new Error('请在设置中选择可用的默认模型，或更新此会话的模型配置。')
+    if (!model) throw new Error('Select an available default model or update the workspace assignment.')
     return { provider: `circle-${model.id}`, model: model.model, ...(model.reasoning && model.reasoning !== 'off' ? { reasoningEffort: model.reasoning } : {}) }
   }
 
