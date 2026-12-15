@@ -10,6 +10,7 @@ export function registerApi(webServer, sessions, authorize, browserEntry) {
     ['/circle-api/sessions/list', listSchema, args => sessions.list(args)],
     ['/circle-api/tasks/read', taskSchema, args => sessions.task(args)],
     ['/circle-api/workspace/list', z.strictObject({ source: sourceSchema, path: z.string().optional() }), args => sessions.workspace(args)],
+    ['/circle-api/workspace/write', z.strictObject({ source: sourceSchema, path: z.string().min(1), write: z.string() }), args => sessions.workspace(args)],
     ['/circle-api/workspace/read', z.strictObject({ source: sourceSchema, path: z.string().min(1) }), args => sessions.workspace({ ...args, content: true })]
   ]
   const disposers = routes.map(([path, schema, operation]) => webServer.register({ kind: 'exact', path, auth: authorize, handler: async (req, res) => {
@@ -23,7 +24,7 @@ export function registerApi(webServer, sessions, authorize, browserEntry) {
       const chunks = []
       for await (const chunk of req) {
         size += chunk.length
-        if (size > 65536) throw new Error('Request body too large.')
+        if (size > (path === '/circle-api/workspace/write' ? 7 * 1024 * 1024 : 65536)) throw new Error('Request body too large.')
         chunks.push(chunk)
       }
       const args = schema.parse(JSON.parse(Buffer.concat(chunks).toString()))
@@ -32,7 +33,7 @@ export function registerApi(webServer, sessions, authorize, browserEntry) {
       res.end(JSON.stringify(result))
     } catch (error) {
       res.writeHead(400, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      res.end(JSON.stringify({ error: error?.code && error.path ? 'Workspace file operation failed (' + error.code + ').' : error instanceof Error ? error.message : String(error) }))
     }
   } }))
   return () => disposers.forEach(dispose => dispose())

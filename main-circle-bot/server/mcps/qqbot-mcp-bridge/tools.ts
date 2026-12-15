@@ -27,7 +27,7 @@ export const historyImageSchema = z.strictObject({
 })
 
 export const attachmentSchema = z.strictObject({
-  source: z.string().min(1).describe('Path in the current conversation DSH workspace (relative paths are resolved there), a Circle Bot host path, or an HTTP(S) download URL.'),
+  source: z.string().min(1).describe('Relative file path in this conversation workspace or an HTTP(S) download URL.'),
   reference,
 })
 
@@ -37,7 +37,7 @@ export const scheduleSchema = z.strictObject({
     z.strictObject({ type: z.literal('text'), text: z.string().trim().min(1) }),
     z.strictObject({ type: z.literal('image'), source: z.string().min(1) }),
     z.strictObject({ type: z.literal('file'), source: z.string().min(1) }),
-  ]).describe('Text, image or file content to deliver at send_at. Image and file sources must be local paths accessible to Circle Bot or HTTP(S) download URLs.'),
+  ]).describe('Text, image or file content to deliver at send_at. Image and file sources must be relative paths in this conversation workspace or HTTP(S) download URLs.'),
 })
 export const scheduleListSchema = z.strictObject({ limit: z.number().int().min(1).max(100).optional().describe('Maximum number of scheduled messages to return; defaults to 20.'), after: z.string().optional().describe('Pagination cursor returned as next by the previous page.') })
 export const scheduleCancelSchema = z.strictObject({ ref: z.string().describe('Reference of a pending scheduled message to cancel, returned by qq_schedule_send or qq_schedule_list.') })

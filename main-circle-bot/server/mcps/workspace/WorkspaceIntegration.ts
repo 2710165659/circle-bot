@@ -1,3 +1,5 @@
+import { mimeType } from '../../qqbot-sdk/downloadImage.js'
+import { workspaceListSchema, workspaceReadSchema, workspaceWriteSchema } from '../../../shared/workspaceTools.js'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
 import { dshConnection } from '../dsh/connection.js'
@@ -5,35 +7,40 @@ import { dshConnection } from '../dsh/connection.js'
 export class WorkspaceIntegration {
   constructor(private readonly config: Pick<MCPConfig, 'entries'>) {}
 
-  private connection(scope: ConversationScope) {
+  private async request(scope: ConversationScope, action: 'list' | 'read' | 'write', path: string, signal?: AbortSignal, write?: string) {
     const connection = dshConnection(this.config.entries)
-    if (!connection) throw new Error('DSH 工作区服务未配置。')
-    return connection
-  }
-
-  async list(scope: ConversationScope, inputPath = '') {
-    const connection = this.connection(scope)
-    const response = await fetch(new URL('/circle-api/workspace/list', connection.base), { method: 'POST', headers: { ...connection.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ source: scope, path: inputPath }), signal: AbortSignal.timeout(30000) })
-    const result = await response.json() as { error?: string; [key: string]: unknown }
-    if (!response.ok) throw new Error(result.error ?? '无法列出工作区文件。')
+    if (!connection) throw new Error('DSH workspace service is not configured.')
+    const timeout = AbortSignal.timeout(30000)
+    const response = await fetch(new URL('/circle-api/workspace/' + action, connection.base), {
+      method: 'POST', headers: { ...connection.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: scope, path, write }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    const result = await response.json() as { error?: string; data?: string; content?: string; path?: string }
+    if (!response.ok) throw new Error(result.error ?? 'Workspace request failed.')
     return result
   }
 
-  async read(scope: ConversationScope, path: string) {
-    const connection = this.connection(scope)
-    const response = await fetch(new URL('/circle-api/workspace/read', connection.base), { method: 'POST', headers: { ...connection.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ source: scope, path }), signal: AbortSignal.timeout(30000) })
-    const result = await response.json() as { error?: string; [key: string]: unknown }
-    if (!response.ok) throw new Error(result.error ?? '无法读取工作区文件。')
-    return result
+  async call(scope: ConversationScope, name: string, args: unknown, signal: AbortSignal) {
+    if (name === 'workspace_list') return this.request(scope, 'list', workspaceListSchema.parse(args).path ?? '', signal)
+    if (name === 'workspace_write') {
+      const { path, content } = workspaceWriteSchema.parse(args)
+      return this.request(scope, 'write', path, signal, content)
+    }
+    const { path } = workspaceReadSchema.parse(args)
+    const result = await this.request(scope, 'read', path, signal)
+    if (name === 'workspace_read_image') {
+      const type = result.data && mimeType(Buffer.from(result.data, 'base64'))
+      if (!type) throw new Error('Expected a PNG, JPEG, WebP or GIF image.')
+      return { type: 'image' as const, mimeType: type, data: result.data! }
+    }
+    if (result.content === undefined) throw new Error('Expected a text file. Use workspace_read_image for images.')
+    return { path, content: result.content }
   }
 
   async resolveFile(scope: ConversationScope, path: string, signal?: AbortSignal): Promise<string> {
-    const connection = this.connection(scope)
-    const response = await fetch(new URL('/circle-api/workspace/read', connection.base), { method: 'POST', headers: { ...connection.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ source: scope, path }), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000) })
-    const result = await response.json() as { error?: string; data?: string; content?: string; path?: string }
-    if (!response.ok) throw new Error(result.error ?? '无法读取工作区文件。')
+    const result = await this.request(scope, 'read', path, signal)
     const data = result.data ?? (typeof result.content === 'string' ? Buffer.from(result.content).toString('base64') : undefined)
-    if (data === undefined) throw new Error('工作区未返回文件内容。')
+    if (data === undefined) throw new Error('Workspace returned no file content.')
     return `data:application/octet-stream;name=${encodeURIComponent(result.path?.split('/').pop() ?? 'workspace-file')};base64,${data}`
   }
 }

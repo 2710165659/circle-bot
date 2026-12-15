@@ -62,6 +62,11 @@ test('conversation workspaces use chat, isolate sources, reuse after restart and
   assert.deepEqual((await service.workspace({ source })).map(item => item.path), ['dsh_workspace_test.md'])
   const file = await service.workspace({ source, path: 'dsh_workspace_test.md', content: true })
   assert.equal(file.content, 'workspace content')
+  await service.workspace({ source, path: 'nested/test.txt', write: 'first' })
+  await service.workspace({ source, path: 'nested/test.txt', write: 'second' })
+  assert.equal((await service.workspace({ source, path: 'nested/test.txt', content: true })).content, 'second')
+  await assert.rejects(service.workspace({ source, path: '../outside.txt', write: 'x' }), /escapes/)
+  await assert.rejects(service.workspace({ source, path: keyed.path, write: 'x' }), /escapes/)
   assert.equal(Buffer.from(file.data, 'base64').toString(), 'workspace content')
   await assert.rejects(service.workspace({ source, path: '../outside' }), /escapes current conversation/)
   const privateSource = { ...source, kind: 'private' }
@@ -70,7 +75,7 @@ test('conversation workspaces use chat, isolate sources, reuse after restart and
 })
 
 test('session pagination is stable with equal timestamps and rejects malformed cursors', async () => {
-  const service = new CircleSessions({ sessionQuery: { listSessions: async () => ['a', 'b', 'c'].map(id => ({ header: { id, cwd: '/chat', createdAt: 10 } })) } }, tmpdir())
+  const service = new CircleSessions({ sessionQuery: { listSessions: async () => ['a', 'b', 'c'].map(id => ({ header: { id, cwd: './chat', createdAt: 10 } })) } }, tmpdir())
   const page = await service.list({ limit: 2 })
   assert.deepEqual(page.items.map(item => item.sessionId), ['c', 'b'])
   const next = await service.list({ limit: 2, cursor: page.nextCursor })

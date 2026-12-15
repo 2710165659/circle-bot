@@ -101,9 +101,11 @@ export class QQBridge {
     return { ok: true, ref: this.remember(sent, text, [], body) }
   }
 
-  sendScheduled(content: ScheduledContent) {
+  async sendScheduled(content: ScheduledContent) {
     this.permission.check()
-    return content.type === 'text' ? this.send(content) : this.sendAttachment(content, content.type === 'image' ? 1 : 4)
+    if (content.type === 'text') return this.send(content)
+    const source = await this.workspaceSource(content.source, this.permission.signal)
+    return this.sendAttachment({ ...content, source }, content.type === 'image' ? 1 : 4)
   }
 
   private async sendAttachment({ source, reference }: { source: string; reference?: string }, type: 1 | 4) {

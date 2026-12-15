@@ -106,9 +106,10 @@ export function createSessionTools(controller, query, defaultSessionId = '', ses
       if (!sessions || !args.source) throw new Error('A conversation source is required to create a session.')
       if (args.prompt && !args.idempotencyKey) throw new Error('idempotencyKey is required with prompt.')
       const created = await sessions.create({ source: args.source, reuse: false, agentPreset: args.agentPreset, idempotencyKey: `${name}:${args.idempotencyKey}` })
-      if (!args.prompt) return created
+      const session = { sessionId: created.sessionId, workspaceId: created.workspaceId, path: '.' }
+      if (!args.prompt) return session
       const sent = await sessionTools(controller, query, created.sessionId, models)('dsh_send', { prompt: args.prompt, idempotencyKey: args.idempotencyKey, mode: 'queue' }, signal)
-      return { ...created, ...sent }
+      return { ...session, ...sent }
     }
     let sessionId = args.sessionId ?? defaultSessionId
     if (args.source) {

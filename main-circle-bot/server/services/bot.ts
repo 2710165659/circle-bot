@@ -399,7 +399,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
         const job = schedules.claim(currentApp)
         if (!job) break
         const permission = new ConversationPermission(job.scope, currentApi, '', '', '', scheduleController.signal, () => currentGeneration === generation)
-        const bridge = new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'Circle Bot', avatar: latestAccount?.avatar }, message => appendMessage(job.scope.kind, message), undefined, true)
+        const bridge = new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'Circle Bot', avatar: latestAccount?.avatar }, message => appendMessage(job.scope.kind, message), undefined, true, workspace)
         try {
           await bridge.sendScheduled(job.content)
           schedules.finish(job.ref, 'sent')

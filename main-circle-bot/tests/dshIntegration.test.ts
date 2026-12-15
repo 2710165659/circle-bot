@@ -15,7 +15,7 @@ test('DSH source injection, durable completion, retry and deduplication', async 
     assert.equal(req.headers.authorization, 'Bearer test')
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify(req.url === '/circle-api/conversations/ensure'
-      ? { workspaceId: 'w1', path: '/dsh/chat/group-1-g' }
+      ? { workspaceId: 'w1', path: './dsh/chat/group-1-g' }
       : { sessionId: input.sessionId, requestId: input.requestId, completed: true, status: 'completed', messages: [{ seq: 2, text: 'done' }] }))
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))

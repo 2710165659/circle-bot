@@ -1,6 +1,6 @@
 import { taskResult } from './taskResult.js'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile, rename, realpath, readdir, lstat } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rename, rm, realpath, readdir, lstat } from 'node:fs/promises'
 import { resolve, join, relative, isAbsolute, sep } from 'node:path'
 import { z } from 'zod'
 
@@ -13,7 +13,7 @@ export class CircleSessions {
   chains = new Map()
   constructor(ctx, home) {
     this.ctx = ctx
-    if (!home || !isAbsolute(home)) throw new Error('An absolute DSH_HOME is required.')
+    if (!home) throw new Error('DSH_HOME is required.')
     this.home = resolve(home)
   }
 
@@ -35,6 +35,7 @@ export class CircleSessions {
     await mkdir(path, { recursive: true })
     const [canonicalRoot, canonicalPath] = await Promise.all([realpath(root), realpath(path)])
     const child = relative(canonicalRoot, canonicalPath)
+    if ((await lstat(path)).isSymbolicLink()) throw new Error('Workspace symlinks are not supported.')
     if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('Conversation workspace escapes DSH_HOME/chat.')
     const { workspace } = await this.ctx.workspaceController.create({ path: canonicalPath })
     return { workspaceId: workspace.workspaceId, path: canonicalPath }
@@ -51,18 +52,18 @@ export class CircleSessions {
       if (saved && entity?.sessionIds.includes(saved.sessionId) && !this.ctx.workspaceRegistry.archivedSessionIds.includes(saved.sessionId)) return { ...saved, ...workspace }
     }
     const created = await this.ctx.sessionController.create({ workspaceId: workspace.workspaceId, ...(agentPreset ? { agentPreset } : {}) })
-    const result = { sessionId: created.sessionId, ...workspace }
+    const binding = JSON.stringify({ sessionId: created.sessionId })
     await mkdir(directory, { recursive: true })
     const temporary = `${file}.${randomUUID()}.tmp`
-    await writeFile(temporary, JSON.stringify(result), { mode: 0o600 })
+    await writeFile(temporary, binding, { mode: 0o600 })
     await rename(temporary, file)
     if (!reuse && idempotencyKey) {
       const active = join(directory, `${key}.json`)
       const activeTemporary = `${active}.${randomUUID()}.tmp`
-      await writeFile(activeTemporary, JSON.stringify(result), { mode: 0o600 })
+      await writeFile(activeTemporary, binding, { mode: 0o600 })
       await rename(activeTemporary, active)
     }
-    return result
+    return { sessionId: created.sessionId, ...workspace }
   }
 
   async list(input, signal) {
@@ -75,7 +76,7 @@ export class CircleSessions {
     if (workspaceId && !workspace) throw new Error('Workspace not found.')
     const rows = (await this.ctx.sessionQuery.listSessions(signal))
       .filter(row => row.header.cwd && row.header.origin !== 'subagent' && (!workspace || workspace.sessionIds.includes(row.header.id)))
-      .map(({ header }) => ({ sessionId: header.id, path: header.cwd, createdAt: header.createdAt }))
+      .map(({ header }) => ({ sessionId: header.id, path: workspace ? '.' : relative(this.home, header.cwd).split(sep).join('/'), createdAt: header.createdAt }))
       .sort((a, b) => b.createdAt - a.createdAt || b.sessionId.localeCompare(a.sessionId))
       .filter(row => !boundary || row.createdAt < boundary[0] || (row.createdAt === boundary[0] && row.sessionId.localeCompare(boundary[1]) < 0))
     const items = rows.slice(0, limit)
@@ -90,15 +91,36 @@ export class CircleSessions {
   }
 
   async workspace(input) {
-    const { source, path, content } = z.strictObject({ source: sourceSchema, path: z.string().optional(), content: z.boolean().default(false) }).parse(input)
+    const { source, path = '', content, write } = z.strictObject({
+      source: sourceSchema, path: z.string().optional(), content: z.boolean().default(false), write: z.string().optional(),
+    }).parse(input)
     const binding = await this.ensureWorkspace(source)
     const root = await realpath(binding.path)
-    const target = path ? resolve(root, path) : root
-    const child = relative(root, target)
-    if (child === '..' || child.startsWith('..' + sep) || isAbsolute(child)) throw new Error('Workspace path escapes current conversation.')
-    const canonical = await realpath(target)
-    const resolvedChild = relative(root, canonical)
-    if (resolvedChild === '..' || resolvedChild.startsWith('..' + sep) || isAbsolute(resolvedChild)) throw new Error('Workspace path escapes current conversation.')
+    const parts = path.split(/[\\/]/).filter(part => part && part !== '.')
+    if (isAbsolute(path) || /^[\\/]/.test(path) || path.includes(':') || parts.includes('..')) throw new Error('Workspace path escapes current conversation.')
+    let canonical = root
+    if (write !== undefined && (!parts.length || Buffer.byteLength(write) > 1048576)) throw new Error('Provide a relative file path and up to 1 MB of UTF-8 text.')
+    for (const [index, part] of parts.entries()) {
+      canonical = join(canonical, part)
+      const last = index === parts.length - 1
+      if (write !== undefined && !last) {
+        try { await mkdir(canonical) } catch (error) { if (error.code !== 'EEXIST') throw error }
+      }
+      const item = await lstat(canonical).catch(error => {
+        if (error.code === 'ENOENT' && write !== undefined && last) return
+        throw error
+      })
+      if (item?.isSymbolicLink()) throw new Error('Workspace symlinks are not supported.')
+      if (!last && !item.isDirectory()) throw new Error('Expected a workspace directory.')
+    }
+    if (write !== undefined) {
+      const temporary = join(canonical, '..', '.' + randomUUID() + '.tmp')
+      try {
+        await writeFile(temporary, write, { flag: 'wx', mode: 0o600 })
+        await rename(temporary, canonical)
+      } finally { await rm(temporary, { force: true }) }
+      return { path: parts.join('/'), bytes: Buffer.byteLength(write) }
+    }
     const stat = await lstat(canonical)
     if (stat.isSymbolicLink()) throw new Error('Workspace symlinks are not supported.')
     if (content) {

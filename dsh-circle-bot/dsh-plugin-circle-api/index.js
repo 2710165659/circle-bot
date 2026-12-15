@@ -16,7 +16,7 @@ export function apply(ctx, config) {
     const entries = []
     ctx.emit(ctx.webServer, 'webserver/entry-url', ctx.webServer.getOrigin() + '/', entries)
     const entry = entries.find(item => item.open)
-    if (!entry) throw new Error('DSH Web 启动入口不可用。')
+    if (!entry) throw new Error('DSH Web entry unavailable.')
     return { url: entry.url }
   }
   const sessions = new CircleSessions(ctx, config.home || process.env.DSH_HOME)

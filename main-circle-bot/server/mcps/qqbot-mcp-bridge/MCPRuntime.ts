@@ -17,7 +17,7 @@ import { mcpToolKey } from './MCPConfig.js'
 import type { MCPEntry } from './MCPConfig.js'
 import { historyImageToolName } from './tools.js'
 import { callDeepSeek, deepSeekTools } from '../ds-api-mcp/tools.js'
-import { workspaceTools, workspaceListSchema, workspaceReadSchema } from '../../../shared/workspaceTools.js'
+import { workspaceTools } from '../../../shared/workspaceTools.js'
 
 export async function connectRemote(entry: MCPEntry) {
   const client = new Client({ name: 'circle-bot', version: '1.0.0' })
@@ -70,9 +70,27 @@ export class MCPRuntime {
   error: string | null = null
   constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration) {}
 
+  private localTools(id: string) {
+    const { scope } = this.bridge.permission
+    switch (id) {
+      case 'workspace': {
+        const workspace = new WorkspaceIntegration({ entries: this.entries })
+        return {
+          definitions: workspaceTools,
+          call: (name: string, args: unknown, signal: AbortSignal) => workspace.call(scope, name, args, signal),
+        }
+      }
+      case 'qq': return {
+        definitions: this.bridge.definitions(),
+        call: (name: string, args: unknown, signal: AbortSignal) => this.bridge.call(name, args, signal),
+      }
+      default: throw new Error('Unknown built-in MCP service.')
+    }
+  }
+
   async tools(signal: AbortSignal): Promise<AgentTool[]> {
     const entries = this.entries.map(entry => ({ ...entry, catalog: entry.catalog?.map(({ name, description }) => ({ name, description })) })).filter(entry => entry.transport === 'builtin'
-      ? entry.id === 'qq' || entry.id === 'deepseek' || ['dsh', 'workspace'].includes(entry.id) && !!entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))
+      ? entry.id === 'qq' || entry.id === 'deepseek' || !!entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))
       : entry.enabled && (this.allowed(mcpToolKey(entry.id)) || entry.catalog?.some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))))
     const tools: AgentTool[] = []
     this.error = null
@@ -106,17 +124,15 @@ export class MCPRuntime {
           let client: Client
           if (entry.transport === 'builtin' && entry.id !== 'dsh') {
             server = new Server({ name: entry.id, version: '1.0.0' }, { capabilities: { tools: {} } })
-            const definitions = entry.id === 'qq' ? this.bridge.definitions().filter(tool => !tool.name.startsWith('workspace_')) : workspaceTools
+            const { definitions, call } = this.localTools(entry.id)
             server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: definitions.map(tool => ({ name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.schema) as Tool['inputSchema'] })) }))
             server.setRequestHandler(CallToolRequestSchema, async (request, { signal: callSignal }) => {
               try {
                 const { name, arguments: args } = request.params
-                if (!this.allowed(mcpToolKey(entry.id, name))) throw new Error('当前会话未启用此工具。')
-                if (name === historyImageToolName && !this.multimodal) throw new Error('查看图片需要启用模型的多模态。')
-                const workspace = new WorkspaceIntegration({ entries: this.entries })
-                const result = entry.id === 'workspace'
-                  ? name === 'workspace_list' ? await workspace.list(this.bridge.permission.scope, workspaceListSchema.parse(args ?? {}).path) : await workspace.read(this.bridge.permission.scope, workspaceReadSchema.parse(args ?? {}).path)
-                  : await this.bridge.call(name, args ?? {}, callSignal)
+                this.bridge.permission.check()
+                if (!definitions.some(tool => tool.name === name) || !this.allowed(mcpToolKey(entry.id, name))) throw new Error('Tool disabled for this conversation.')
+                if ([historyImageToolName, 'workspace_read_image'].includes(name) && !this.multimodal) throw new Error('Image input is disabled for this model.')
+                const result = await call(name, args ?? {}, AbortSignal.any([signal, callSignal]))
                 if ('type' in result && result.type === 'image') return { content: [{ type: 'text', text: addResultTime('{}') }, result] }
                 return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }] }
               } catch (error) {
@@ -133,6 +149,7 @@ export class MCPRuntime {
         }
         const client = connected.client
         for (const tool of await listTools(client)) {
+          if (!this.multimodal && entry.id === 'workspace' && tool.name === 'workspace_read_image') continue
           if (entry.tools && !entry.tools.includes(tool.name)) continue
           if (entry.transport !== 'builtin' && !this.allowed(mcpToolKey(entry.id)) && !this.allowed(mcpToolKey(entry.id, tool.name))) continue
           if (entry.transport === 'builtin' && !this.allowed(mcpToolKey(entry.id, tool.name))) continue

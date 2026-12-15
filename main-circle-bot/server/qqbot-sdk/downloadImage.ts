@@ -2,7 +2,7 @@ const maxBytes = 5 * 1024 * 1024
 const cdnHosts = ['multimedia.nt.qq.com.cn', 'multimedia.nt.qq.com', 'qpic.cn', 'qlogo.cn']
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 
-function mimeType(data: Buffer) {
+export function mimeType(data: Buffer) {
   if (data.subarray(0, png.length).equals(png)) return 'image/png'
   if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg'
   if (['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6))) return 'image/gif'
