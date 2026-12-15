@@ -1,6 +1,7 @@
 window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-skills', factory: require => {
   const { createElement: h, useState, useEffect } = require('react')
-  function Catalog() {
+  function Catalog({ useWorkspaces }) {
+    const titles = new Map(useWorkspaces(state => state.items).map(item => [item.workspaceId, item.title]))
     const [workspace, select] = useState('')
     const [workspaces, setWorkspaces] = useState([])
     const [skills, setSkills] = useState()
@@ -23,7 +24,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-skills', factory: r
     return h('div', { style: { display: 'grid', gap: 16 } },
       h('select', { 'aria-label': '工作区', value: workspace, onChange: event => select(event.target.value), style: { padding: 10, borderRadius: 8, color: 'inherit', background: 'var(--dsw-alias-bg-layer-2)' } },
         h('option', { value: '' }, '全局 Skill'),
-        ...workspaces.map(item => h('option', { key: item.id, value: item.id }, item.name))),
+        ...workspaces.map(item => h('option', { key: item.id, value: item.id }, titles.get(item.id) ?? item.name))),
       error ? h('p', { role: 'alert' }, error) : !skills ? '正在读取…' : !skills.length ? '暂无 Skill' :
         skills.map(skill => h('section', { key: skill.name, style: { overflowWrap: 'anywhere', lineHeight: 1.7 } },
           h('strong', null, skill.name),
