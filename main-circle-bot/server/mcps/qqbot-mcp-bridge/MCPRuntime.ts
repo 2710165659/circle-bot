@@ -47,7 +47,7 @@ export async function listTools(client: Client) {
     const page = await client.listTools({ cursor }, { timeout: 15_000 })
     tools.push(...page.tools)
     cursor = page.nextCursor
-    if (cursor && cursors.has(cursor)) throw new Error('MCP 分页异常。')
+    if (cursor && cursors.has(cursor)) throw new Error('Invalid MCP pagination cursor.')
     if (cursor) cursors.add(cursor)
   } while (cursor)
   return tools
@@ -120,7 +120,7 @@ export class MCPRuntime {
                 if ('type' in result && result.type === 'image') return { content: [{ type: 'text', text: addResultTime('{}') }, result] }
                 return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }] }
               } catch (error) {
-                return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '操作失败。' }] }
+                return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : 'Operation failed.' }] }
               }
             })
             const [local, remote] = InMemoryTransport.createLinkedPair()
@@ -138,7 +138,7 @@ export class MCPRuntime {
           if (entry.transport === 'builtin' && !this.allowed(mcpToolKey(entry.id, tool.name))) continue
           const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 8)
           const name = entry.transport === 'builtin' ? tool.name : `mcp_${hash(entry.id)}_${tool.name.replace(/[^\w-]/g, '_').slice(0, 32)}_${hash(tool.name)}`
-          if (name.length > 64 || !/^[\w-]+$/.test(name)) throw new Error('工具名称超出模型协议限制。')
+          if (name.length > 64 || !/^[\w-]+$/.test(name)) throw new Error('Tool name exceeds protocol limits.')
           tools.push({ name, label: tool.name, description: tool.description ?? tool.name, parameters: tool.inputSchema,
             executionMode: 'sequential',
             execute: async (_id, args, callSignal) => {
@@ -163,14 +163,14 @@ export class MCPRuntime {
                 if (block.type === 'text') content.push({ type: 'text', text: addResultTime(block.text) })
                 if (block.type === 'image' && this.multimodal) content.push({ type: 'image', data: block.data, mimeType: block.mimeType })
               }
-              if (result.isError) throw new Error(content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') || 'MCP 操作失败。')
+              if (result.isError) throw new Error(content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') || 'MCP operation failed.')
               if (!content.some(block => block.type === 'text')) content.push({ type: 'text', text: addResultTime('{}') })
               return { content, details: undefined }
             },
           })
         }
       } catch {
-        this.error = `MCP ${entry.name} 连接失败。`
+        this.error = `Could not connect to MCP service ${entry.id}.`
         signal.throwIfAborted()
         if (entry.transport === 'builtin') throw new Error(this.error)
       }

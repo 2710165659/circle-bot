@@ -41,11 +41,11 @@ export class QQBridge {
       if (this.schedules && name === 'qq_schedule_send') return this.schedules.create(scope, scheduleSchema.parse(args))
       if (this.schedules && name === 'qq_schedule_list') return this.schedules.list(scope, scheduleListSchema.parse(args))
       if (this.schedules && name === 'qq_schedule_cancel') return this.schedules.cancel(scope, scheduleCancelSchema.parse(args).ref)
-      throw new Error('工具不存在。')
+      throw new Error('Unknown tool.')
     } catch (error) {
-      if (error instanceof QQApiError) throw new Error(`QQ 操作失败（${error.code ?? error.status}）。`, { cause: error })
-      if (error instanceof Error && error.name === 'ZodError') throw new Error('工具参数格式错误。')
-      if (error instanceof Error && 'code' in error) throw new Error(`文件操作失败（${String(error.code)}）。`, { cause: error })
+      if (error instanceof QQApiError) throw new Error(`QQ request failed (${error.code ?? error.status}).`, { cause: error })
+      if (error instanceof Error && error.name === 'ZodError') throw new Error('Invalid tool arguments.')
+      if (error instanceof Error && 'code' in error) throw new Error(`File operation failed (${String(error.code)}).`, { cause: error })
       throw error
     }
   }
@@ -66,33 +66,33 @@ export class QQBridge {
     if (url.protocol !== 'https:' || url.port || url.username || url.password || (!hosts.has(url.hostname) && !qqFileHost)) return args
     const file = await api.downloadGroupFile(source, AbortSignal.any([signal, this.permission.signal]))
     this.permission.check('group')
-    if (!file) throw new Error('QQ 群聊文件地址不受支持。')
+    if (!file) throw new Error('Unsupported QQ group file URL.')
     const contentType = file.contentType.split(';', 1)[0].trim().toLowerCase()
     const declaredType = attachment.content_type?.split(';', 1)[0].trim().toLowerCase()
     const filename = attachment.filename ?? url.searchParams.get('name') ?? url.pathname
     const mimeType = mimeFromName(filename) ?? mimeFromName(url.pathname)
       ?? [contentType, declaredType].find(type => !!type && type !== 'application/octet-stream' && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(type))
-    if (!mimeType) throw new Error('无法识别 QQ 群聊文件类型。')
+    if (!mimeType) throw new Error('Unknown QQ group file type.')
     return { ...args, file: `data:${mimeType};name=${encodeURIComponent(filename.split(/[?#]/, 1)[0].split('/').pop() || 'attachment')};base64,${file.data.toString('base64')}` }
   }
 
   private async viewHistoryImage({ ref, index = 1, quoted }: { ref: string; index?: number; quoted?: boolean }, signal: AbortSignal) {
     const { scope } = this.permission
     const message = this.store.find(scope, ref)
-    if (message.recalled) throw new Error('消息已撤回。')
+    if (message.recalled) throw new Error('Message recalled.')
     const files = quoted ? this.store.quote(scope, message)?.attachments : messageAttachments(message)
     const image = files?.filter(file => file.image)[index - 1]
-    if (!image) throw new Error('该消息中没有指定的图片。')
-    if (!image.url) throw new Error('该图片没有可用的下载地址。')
+    if (!image) throw new Error('Image not found in this message.')
+    if (!image.url) throw new Error('No download URL for this image.')
     const content = await downloadImage(image.url, AbortSignal.any([signal, this.permission.signal]))
     this.permission.check()
-    if (!content) throw new Error('无法读取历史图片。图片可能已过期、超出大小限制或来源不受支持。')
+    if (!content) throw new Error('Could not read image. It may have expired, exceeded the size limit or come from an unsupported source.')
     return content
   }
 
   async send({ text, reference }: { text: string; reference?: string }) {
     this.permission.check()
-    if (!text.trim()) throw new Error('请提供消息正文。')
+    if (!text.trim()) throw new Error('Provide a message body.')
     const { scope, api, signal } = this.permission
     const quote = reference ? this.reference(reference) : undefined
     const reply = this.reply()
@@ -119,7 +119,7 @@ export class QQBridge {
     this.permission.check()
     const body = { msg_type: 7, media: { file_info: media.file_info }, ...this.reply(), message_reference: quote }
     const sent = await api.request<SendMessageResponse>(`${QQOperations.path(scope.kind, scope.target)}/messages`, body, 'POST', signal)
-    const label = type === 1 ? '图片' : '文件'
+    const label = type === 1 ? 'Image' : 'File'
     const images = type === 1 && remote ? [{ url: source, label: fileName || label }] : []
     return { ok: true, ref: this.remember(sent, `[${label}] ${fileName}`, images, {
       attachments: [{ filename: fileName, content_type: type === 1 ? 'image' : 'file', url: remote ? source : undefined }],
@@ -157,7 +157,7 @@ export class QQBridge {
     const scene = message.raw.message_scene as { ext?: (string | { msg_idx?: string })[] } | undefined
     const entry = scene?.ext?.find(value => typeof value === 'string' ? value.startsWith('msg_idx=') : !!value?.msg_idx)
     const id = ext?.ref_idx ?? (typeof entry === 'string' ? entry.slice('msg_idx='.length) : entry?.msg_idx)
-    if (!id) throw new Error('此消息暂未提供引用索引。')
+    if (!id) throw new Error('No quote index available for this message.')
     return { message_id: id }
   }
 

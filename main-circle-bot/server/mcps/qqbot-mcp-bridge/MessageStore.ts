@@ -104,7 +104,7 @@ export class MessageStore {
 
   resetContext(scope: ConversationScope, commandRef: string) {
     const command = this.db.prepare('SELECT row_id FROM messages WHERE ref=? AND app_id=? AND kind=? AND target=?').get(commandRef, scope.appId, scope.kind, scope.target) as { row_id: number } | undefined
-    if (!command) throw new Error('会话命令消息不存在。')
+    if (!command) throw new Error('Command message not found.')
     this.db.prepare(`INSERT INTO context_resets (app_id,kind,target,row_id) VALUES (?,?,?,?)
       ON CONFLICT(app_id,kind,target) DO UPDATE SET row_id=excluded.row_id`).run(scope.appId, scope.kind, scope.target, command.row_id)
     this.excludeFromContext(commandRef)
@@ -177,7 +177,7 @@ export class MessageStore {
 
   find(scope: ConversationScope, ref: string): StoredMessage {
     const row = this.db.prepare('SELECT * FROM messages WHERE app_id=? AND kind=? AND target=? AND ref=?').get(scope.appId, scope.kind, scope.target, ref)
-    if (!row) throw new Error('消息引用不存在或不属于当前会话。')
+    if (!row) throw new Error('Message reference not found in this conversation.')
     return this.decode(row)
   }
 
@@ -218,7 +218,7 @@ export class MessageStore {
     for (const [bound, operator] of [[query.start, '>='], [query.end, '<=']] as const) {
       if (!bound) continue
       const time = Date.parse(bound)
-      if (!Number.isFinite(time)) throw new Error('时间格式无效。')
+      if (!Number.isFinite(time)) throw new Error('Invalid time.')
       where.push(`time_ms ${operator} ?`)
       values.push(time)
     }
@@ -248,11 +248,11 @@ export class MessageStore {
     const items = selected.reverse().map(message => {
       const reference = quoteReference(message)
       return {
-        ref: message.ref, time: message.timestamp, name: message.nickname, direction: message.direction,
+        ref: message.ref, time: message.timestamp, name: message.nickname === '未提供昵称' ? 'Unknown' : message.nickname, direction: message.direction,
         member_openid: scope.kind === 'group' && message.direction === 'received' ? message.sender : undefined,
         text: modelMentionText(message.text, message, botId).slice(0, 2000), recalled: message.recalled || undefined,
         mentions: scope.kind === 'group' ? modelGroupMentions(message, botId) : undefined,
-        files: messageAttachments(message).map(({ name, type, url, image }) => ({ name, type, url, image })),
+        files: messageAttachments(message, 'Attachment').map(({ name, type, url, image }) => ({ name, type, url, image })),
         quote: reference && !message.recalled ? modelQuote(message, reference, references.get(reference), botId) : undefined,
       }
     })
@@ -277,7 +277,7 @@ export class MessageStore {
   resolve<T>(scope: ConversationScope, category: string, ref: string): T {
     const row = this.db.prepare('SELECT value FROM handles WHERE app_id=? AND kind=? AND target=? AND category=? AND ref=?')
       .get(scope.appId, scope.kind, scope.target, category, ref) as { value: string } | undefined
-    if (!row) throw new Error('引用不存在或不属于当前会话。')
+    if (!row) throw new Error('Reference not found in this conversation.')
     return JSON.parse(row.value) as T
   }
 

@@ -14,7 +14,7 @@ export class ConversationPermission {
 
   check(kind?: ConversationScope['kind']) {
     this.signal.throwIfAborted()
-    if (!this.isCurrent()) throw new Error('当前会话已失效。')
-    if (kind && kind !== this.scope.kind) throw new Error('此操作不适用于当前会话。')
+    if (!this.isCurrent()) throw new Error('Conversation is no longer active.')
+    if (kind && kind !== this.scope.kind) throw new Error('Operation unavailable in this conversation.')
   }
 }

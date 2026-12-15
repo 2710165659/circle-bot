@@ -8,19 +8,19 @@ function object(value: unknown) {
 function string(value: unknown) { return typeof value === 'string' && value.trim() ? value : undefined }
 function array(value: unknown) { return Array.isArray(value) ? value.map(object) : [] }
 
-function attachments(value: unknown) {
+function attachments(value: unknown, fallback = '附件文件') {
   return array(value).map(file => {
     const type = string(file.content_type)
     return {
-      name: string(file.filename) ?? '附件文件', url: imageUrl(file.url), type,
+      name: string(file.filename) ?? fallback, url: imageUrl(file.url), type,
       size: typeof file.size === 'number' && file.size > 0 ? file.size : undefined,
       image: type === 'image' || (type?.startsWith('image/') ?? false),
     }
   })
 }
 
-export function messageAttachments(message: StoredMessage) {
-  const files: (HistoryAttachment & { type?: string })[] = attachments(message.raw.attachments)
+export function messageAttachments(message: StoredMessage, fallback?: string) {
+  const files: (HistoryAttachment & { type?: string })[] = attachments(message.raw.attachments, fallback)
   for (const image of message.images) {
     const url = imageUrl(image.url)
     if (!url) continue
@@ -53,7 +53,7 @@ export function quoteReference(message: StoredMessage) {
 }
 
 const mentionPattern = /<@!?([\w-]+)>|<qqbot-at-user\s+id="([\w-]+)"\s*\/>|<qqbot-at-everyone\s*\/>/g
-const botMention = '<@该消息提及了你>'
+const botMention = '<@you>'
 
 function mentionName(mention?: Record<string, unknown>) {
   return string(mention?.member_nickname) ?? string(mention?.username)
@@ -88,15 +88,15 @@ export function modelMentionText(text: string, message: StoredMessage, botId?: s
   return message.raw.mentionsBot === true && !formatted.includes(botMention) ? `${botMention} ${formatted}`.trimEnd() : formatted
 }
 
-export function quotePreview(message: StoredMessage, reference: string, quoted?: StoredMessage, formatText = displayText): HistoryQuote {
+export function quotePreview(message: StoredMessage, reference: string, quoted?: StoredMessage, formatText = displayText, fallback?: string): HistoryQuote {
   const author = quoted && !['', quoted.sender, '未提供昵称'].includes(quoted.nickname) ? quoted.nickname : undefined
   if (quoted?.recalled) return { ref: quoted.ref, author, text: '消息已撤回' }
   const elements = array(message.raw.msg_elements)
   const element = elements.find(value => value.msg_idx === reference) ?? elements.find(value => !string(value.msg_idx))
   const originalText = string(quoted?.text)
   const text = originalText ?? string(element?.content)
-  const files = quoted ? messageAttachments(quoted) : []
-  const previewFiles = files.length ? files : attachments(element?.attachments)
+  const files = quoted ? messageAttachments(quoted, fallback) : []
+  const previewFiles = files.length ? files : attachments(element?.attachments, fallback)
   return {
     ref: quoted?.ref, author, text: text ? formatText(text, originalText && quoted ? quoted : message).trim() : undefined,
     attachments: previewFiles.length ? previewFiles : undefined,
@@ -105,8 +105,8 @@ export function quotePreview(message: StoredMessage, reference: string, quoted?:
 }
 
 export function modelQuote(message: StoredMessage, reference: string, quoted?: StoredMessage, botId?: string) {
-  const { attachments, ...preview } = quotePreview(message, reference, quoted, (text, source) => modelMentionText(text, source, botId))
-  return { ...preview, files: attachments?.map(({ name, image }) => ({ name, image })) }
+  const { attachments, ...preview } = quotePreview(message, reference, quoted, (text, source) => modelMentionText(text, source, botId), 'Attachment')
+  return { ...preview, text: quoted?.recalled ? 'Message recalled.' : preview.text, files: attachments?.map(({ name, image }) => ({ name, image })) }
 }
 
 export function historyMessage(message: StoredMessage, byReference: ReadonlyMap<string, StoredMessage>, nameOf: (id: string) => string | undefined): HistoryMessage {

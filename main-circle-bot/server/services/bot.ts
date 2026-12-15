@@ -404,7 +404,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
           await bridge.sendScheduled(job.content)
           schedules.finish(job.ref, 'sent')
         } catch (error) {
-          const detail = error instanceof QQApiError ? `QQ ${error.code ?? error.status}` : '发送失败'
+          const detail = error instanceof QQApiError ? `QQ ${error.code ?? error.status}` : 'Delivery failed'
           schedules.finish(job.ref, 'failed', detail)
           console.error(`定时消息 ${job.ref} ${detail}`)
         }

@@ -26,7 +26,7 @@ export type DeepSeekToolName = typeof deepSeekTools[number]['name']
 
 export async function callDeepSeek(name: string, args: Record<string, unknown>, config: { baseUrl: string; apiKey: string }, signal: AbortSignal) {
   const tool = deepSeekTools.find(item => item.name === name)
-  if (!tool) throw new Error('未知 DeepSeek 工具。')
+  if (!tool) throw new Error('Unknown DeepSeek tool.')
   if (name === 'deepseek_ocr') {
     const body = ocrSchema.parse(args)
     const input = await ocrFile(body.file, signal)
@@ -38,7 +38,7 @@ export async function callDeepSeek(name: string, args: Record<string, unknown>, 
       signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
     })
     const result = await response.json().catch(() => undefined)
-    if (!response.ok) throw new Error(typeof result?.error?.message === 'string' ? result.error.message : `DeepSeek API 请求失败（${response.status}）。`)
+    if (!response.ok) throw new Error(typeof result?.error?.message === 'string' ? result.error.message : `DeepSeek API request failed (${response.status}).`)
     return result
   }
   const body = tool.schema.parse(args)
@@ -47,31 +47,31 @@ export async function callDeepSeek(name: string, args: Record<string, unknown>, 
     body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
   })
   const result = await response.json().catch(() => undefined)
-  if (!response.ok) throw new Error(typeof result?.error?.message === 'string' ? result.error.message : `DeepSeek API 请求失败（${response.status}）。`)
+  if (!response.ok) throw new Error(typeof result?.error?.message === 'string' ? result.error.message : `DeepSeek API request failed (${response.status}).`)
   return result
 }
 
 async function ocrFile(source: string, signal: AbortSignal) {
   if (source.startsWith('data:')) {
     const match = source.match(/^data:([^;,]+)(?:;name=([^;,]+))?;base64,([\s\S]*)$/)
-    if (!match) throw new Error('OCR 文件 data URL 格式无效。')
+    if (!match) throw new Error('Invalid OCR data URL.')
     const data = Buffer.from(match[3], 'base64')
-    if (!data.length || data.length > 50 * 1024 * 1024) throw new Error('OCR 文件为空或超过 50 MB。')
+    if (!data.length || data.length > 50 * 1024 * 1024) throw new Error('OCR file is empty or exceeds 50 MB.')
     return { mimeType: match[1], filename: decodeURIComponent(match[2] ?? 'attachment'), data }
   }
   let url: URL
-  try { url = new URL(source) } catch { throw new Error('OCR 文件必须使用 HTTPS URL 或 base64 data URL。') }
-  if (url.protocol !== 'https:' || url.username || url.password || url.port) throw new Error('OCR 文件必须使用有效的 HTTPS URL。')
+  try { url = new URL(source) } catch { throw new Error('Use an HTTPS URL or a base64 data URL for OCR.') }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) throw new Error('Expected a valid HTTPS URL for OCR.')
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) })
   if (!response.ok || !response.body) {
     await response.body?.cancel()
-    throw new Error(`下载 OCR 文件失败（${response.status}）。`)
+    throw new Error(`OCR download failed (${response.status}).`)
   }
   const maxBytes = 50 * 1024 * 1024
   const declaredSize = Number(response.headers.get('content-length'))
   if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
     await response.body.cancel()
-    throw new Error('OCR 文件超过 50 MB。')
+    throw new Error('OCR file exceeds 50 MB.')
   }
   const chunks: Buffer[] = []
   let size = 0
@@ -80,7 +80,7 @@ async function ocrFile(source: string, signal: AbortSignal) {
     size += chunk.byteLength
     if (size > maxBytes) {
       await response.body.cancel()
-      throw new Error('OCR 文件超过 50 MB。')
+      throw new Error('OCR file exceeds 50 MB.')
     }
     chunks.push(Buffer.from(chunk))
   }
