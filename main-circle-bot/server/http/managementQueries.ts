@@ -59,17 +59,19 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
   if (url.pathname === '/api/mcp') return json(response, 200, mcpConfig.publicSettings())
   if (url.pathname === '/api/mcp/deepseek') return json(response, 200, await mcpConfig.publicDeepSeekSettings())
   if (url.pathname === '/api/ai') return json(response, 200, { entries: aiConfig.publicSettings(), error: groupAgent.error })
-  if (url.pathname === '/api/bot-config') return json(response, 200, {
-    skills: await skillLibrary.list(), entries: botRuntimeConfig.entries, models: aiConfig.publicSettings(), error: groupAgent.error,
-    tools: [
-      ...mcpConfig.entries.filter(entry => entry.transport === 'builtin').flatMap(entry =>
-        (entry.catalog ?? []).map(({ name, description }) => ({ id: mcpToolKey(entry.id, name), name, description }))),
-      ...qqTools.map(tool => ({ id: mcpToolKey('qq', tool.name), name: tool.name, description: tool.description })),
-      ...(await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools.map(tool => ({ id: mcpToolKey('deepseek', tool.name), name: tool.name, description: tool.description })) : [],
-      ...mcpConfig.entries.filter(entry => entry.transport !== 'builtin').flatMap(entry => (entry.catalog ?? []).map(tool => ({ id: mcpToolKey(entry.id, tool.name), name: tool.name, description: `${entry.name} · ${tool.description ?? tool.name}` }))),
-    ],
-    contacts: directory.list(bot.appId() ?? ''),
-  })
+  if (url.pathname === '/api/bot-config') {
+    const deepSeek = (await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools : []
+    const tools = mcpConfig.entries.flatMap(entry => {
+      const catalog = entry.id === 'qq' ? qqTools : entry.id === 'deepseek' ? deepSeek : entry.catalog ?? []
+      return catalog.map(({ name, description }) => ({
+        id: mcpToolKey(entry.id, name), name, description, serviceId: entry.id, serviceName: entry.name,
+      }))
+    })
+    return json(response, 200, {
+      skills: await skillLibrary.list(), entries: botRuntimeConfig.entries, models: aiConfig.publicSettings(), error: groupAgent.error,
+      tools, contacts: directory.list(bot.appId() ?? ''),
+    })
+  }
   if (url.pathname === '/api/memories' || url.pathname === '/api/model-tasks') {
     const appId = bot.appId()
     if (url.searchParams.has('appId') && url.searchParams.get('appId') !== appId) return json(response, 409, { error: '机器人已切换，请刷新列表。' })

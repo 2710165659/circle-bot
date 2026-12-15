@@ -6,7 +6,7 @@ import type { Tool, Skill } from '../../types/settings.js'
 export interface ConfigCatalog {
   entries: BotEntry[]
   models: { id: string; name: string; model: string }[]
-  tools: (Tool & { id: string })[]
+  tools: (Tool & { id: string; serviceId: string; serviceName: string })[]
   contacts: ConversationContact[]
   skills: Skill[]
 }

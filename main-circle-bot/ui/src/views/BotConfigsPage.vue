@@ -88,7 +88,7 @@ function toggle(entry: BotEntry) {
     </template>
   </SettingsPage>
   <dialog ref="dialog" class="modal" aria-labelledby="config-title" @close="draft = undefined" @cancel="busy && $event.preventDefault()">
-    <form v-if="draft && catalog" class="modal-box" :class="['tools', 'prompt', 'skills', 'contacts'].includes(field) ? 'max-w-2xl' : 'max-w-md'" @submit.prevent="save">
+    <form v-if="draft && catalog" class="modal-box" :class="field === 'tools' ? 'max-w-5xl' : ['prompt', 'skills', 'contacts'].includes(field) ? 'max-w-2xl' : 'max-w-md'" @submit.prevent="save">
       <h2 id="config-title" class="mb-5 flex flex-wrap items-center gap-2 text-lg font-semibold">{{ fieldNames[field] }}<span v-if="!['create', 'remove', 'name'].includes(field)" class="truncate text-sm font-normal text-base-content/60">{{ draft.name }}</span></h2>
       <fieldset class="grid min-w-0 gap-4" :disabled="busy">
         <ConfigEditor v-model="draft" :field="field" :catalog="catalog" :busy="busy" />

@@ -13,12 +13,26 @@ const query = ref('')
 const commands = { stop: '停止任务并保留上下文', new: '开启新对话', compact: '压缩对话' }
 const selection = computed(() => props.field === 'skills' ? draft.value.skills : draft.value.tools)
 const options = computed(() => props.field === 'skills' ? props.catalog.skills : props.catalog.tools)
-const filtered = computed(() => options.value.filter(item =>
-  `${item.name} ${item.description ?? ''}`.toLowerCase().includes(query.value.trim().toLowerCase())))
-const allChecked = computed(() => filtered.value.every(option => selection.value.includes(option.id)))
-function toggleAll() {
-  const ids = filtered.value.map(item => item.id)
-  const next = allChecked.value ? selection.value.filter(id => !ids.includes(id)) : [...new Set([...selection.value, ...ids])]
+const filtered = computed(() => options.value.filter(item => {
+  const service = 'serviceName' in item ? item.serviceName : ''
+  return `${service} ${item.name} ${item.description ?? ''}`.toLowerCase().includes(query.value.trim().toLowerCase())
+}))
+const groups = computed(() => {
+  const byService = new Map<string, ConfigCatalog['tools']>()
+  for (const tool of filtered.value) {
+    if (!('serviceId' in tool)) continue
+    const group = byService.get(tool.serviceId) ?? []
+    group.push(tool)
+    byService.set(tool.serviceId, group)
+  }
+  return Array.from(byService, ([id, tools]) => ({ id, name: tools[0].serviceName, tools, count: countSelected(tools) }))
+})
+function countSelected(items: { id: string }[]) {
+  return items.filter(item => selection.value.includes(item.id)).length
+}
+function toggleAll(items: { id: string }[]) {
+  const ids = items.map(item => item.id)
+  const next = countSelected(items) === items.length ? selection.value.filter(id => !ids.includes(id)) : [...new Set([...selection.value, ...ids])]
   if (props.field === 'skills') draft.value.skills = next
   else draft.value.tools = next
 }
@@ -64,15 +78,34 @@ function toggle(contact: ConversationContact) {
   <ConversationPicker v-else-if="field === 'contacts'" :contacts="catalog.contacts" :busy="busy" :selected="contact => targets(contact).includes(contact.id)" :group-name="assignedTo" @toggle="toggle" />
   <template v-else-if="field === 'tools' || field === 'skills'">
     <p v-if="field === 'skills'" class="text-sm text-base-content/70">选中的 Skill 挂载到对应会话的 DSH 工作区，通过 DSH 工具调用。</p>
-    <div v-if="options.length" class="flex flex-wrap items-center gap-2 text-sm">
+    <div v-if="options.length" class="option-search flex flex-wrap items-center gap-2 text-sm">
       <input v-model="query" class="input input-sm min-w-32 flex-1" type="search" autofocus placeholder="搜索名称或描述" aria-label="搜索名称或描述">
-      <span>已选 {{ selection.length }} / {{ options.length }}</span>
-      <button class="btn btn-ghost btn-sm text-primary" type="button" :disabled="!filtered.length" @click="toggleAll">{{ allChecked && filtered.length ? '取消全选' : '全选' }}</button>
+      <span>已选 {{ countSelected(options) }} / {{ options.length }}</span>
+      <button class="btn btn-ghost btn-sm text-primary" type="button" :disabled="!filtered.length" @click="toggleAll(filtered)">{{ countSelected(filtered) === filtered.length && filtered.length ? '取消全选' : '全选' }}</button>
     </div>
-    <div v-if="filtered.length" class="option-list">
+    <div v-if="groups.length" class="tool-groups">
+      <article v-for="group in groups" :key="group.id" class="mcp-card">
+        <header class="mcp-group-header">
+          <label class="flex cursor-pointer items-center gap-2 text-sm font-semibold wrap-anywhere">
+            <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :checked="group.count === group.tools.length" :indeterminate="group.count > 0 && group.count < group.tools.length" :aria-label="`全选${group.name}`" @change="toggleAll(group.tools)">
+            {{ group.name }}
+          </label>
+          <span class="text-xs text-base-content/65">{{ group.count }} / {{ group.tools.length }}</span>
+        </header>
+        <div class="mcp-group-tools">
+          <label v-for="tool in group.tools" :key="tool.id" class="tool-option">
+            <input v-model="draft.tools" type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :value="tool.id">
+            <span class="min-w-0 wrap-anywhere">
+              <code class="text-sm font-semibold">{{ tool.name }}</code>
+              <span class="mt-1 block text-xs leading-5 text-base-content/65">{{ tool.description }}</span>
+            </span>
+          </label>
+        </div>
+      </article>
+    </div>
+    <div v-else-if="filtered.length" class="option-list">
       <label v-for="item in filtered" :key="item.id">
-        <input v-if="field === 'tools'" v-model="draft.tools" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :value="item.id">
-        <input v-else v-model="draft.skills" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :value="item.id">
+        <input v-model="draft.skills" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :value="item.id">
         <span class="min-w-0 wrap-anywhere"><strong>{{ item.name }}</strong><span class="mt-1 block text-xs leading-5 text-base-content/65">{{ item.description }}</span></span>
       </label>
     </div>
@@ -91,6 +124,18 @@ function toggle(contact: ConversationContact) {
 </template>
 
 <style scoped>
+.tool-groups { display: grid; grid-auto-rows: max-content; min-width: 0; gap: .8rem; max-height: min(53dvh, max(10rem, 85dvh - 16rem)); overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; }
+.tool-groups .mcp-group-header { gap: .5rem; padding: 1rem; background: #f6f9ff; }
+.tool-groups .mcp-group-tools { gap: .5rem; padding: .5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tool-option { display: flex; align-items: baseline; gap: .65rem; padding: .6rem; border-radius: var(--radius-field); cursor: pointer; }
+.tool-option input { align-self: flex-start; margin-top: .15rem; }
+.tool-option:hover { background: var(--color-base-200); }
+.tool-option:has(:checked) { background: #f0f5ff; }
+@container (width < 46rem) { .tool-groups .mcp-group-tools { grid-template-columns: minmax(0, 1fr); } }
+@media (width < 380px) {
+  .option-search input { flex-basis: 100%; }
+  .option-search button { margin-left: auto; }
+}
 .option-list { max-height: 46dvh; overflow: auto; border-radius: .65rem; border: 1px solid var(--color-base-300); overscroll-behavior: contain; }
 .option-list label { display: flex; align-items: baseline; font-size: .875rem; gap: .8rem; padding: .85rem 1rem; cursor: pointer; }
 .option-list label + label { border-top: 1px solid #e7edf5; }

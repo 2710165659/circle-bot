@@ -152,19 +152,10 @@ async function discover(entry: McpEntry) {
 <style scoped>
 .mcp-page :deep(.page-stack) { gap: 16px; }
 .mcp-groups { display: grid; gap: 16px; }
-.mcp-card { display: grid; grid-template-columns: 188px minmax(0, 1fr); min-width: 0; overflow: hidden; border: 1px solid var(--color-base-300); border-radius: 12px; background: var(--color-base-100); }
-.mcp-group-header { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 24px 20px; border-right: 1px solid var(--color-base-300); }
 .mcp-card.mcp-unconfigured { background: var(--color-base-200); color: color-mix(in srgb, var(--color-base-content) 65%, transparent); filter: grayscale(1); }
 .mcp-unconfigured .mcp-tool span { color: inherit; }
 .mcp-unconfigured button { color: var(--color-base-content); }
-.mcp-group-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; padding: 8px 24px; }
 .mcp-tool { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 0; }
 .mcp-tool code { font-weight: 600; }
 .mcp-tool span { line-height: 1.65; }
-@media (max-width: 1100px) { .mcp-group-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) {
-  .mcp-card { grid-template-columns: minmax(0, 1fr); }
-  .mcp-group-header { flex-direction: row; align-items: center; justify-content: space-between; padding: 16px 20px; border-right: 0; border-bottom: 1px solid var(--color-base-300); }
-  .mcp-group-tools { grid-template-columns: minmax(0, 1fr); padding: 0 20px; }
-}
 </style>
