@@ -1,7 +1,5 @@
 import { json } from './http.js'
 import { messageActivity } from '../storage/messageActivity.js'
-import { workspaceTools } from '../../shared/workspaceTools.js'
-import { dshTools } from '../../shared/dshTools.js'
 import { imageUrl } from '../../shared/imageUrl.js'
 import { contextReferences, trajectoryContext } from '../custom-agent/trajectoryContext.js'
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
@@ -64,14 +62,23 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
   if (url.pathname === '/api/bot-config') return json(response, 200, {
     skills: await skillLibrary.list(), entries: botRuntimeConfig.entries, models: aiConfig.publicSettings(), error: groupAgent.error,
     tools: [
-      ...dshTools.map(tool => ({ id: mcpToolKey('dsh', tool.name), name: tool.name, description: tool.description })),
-      ...workspaceTools.map(tool => ({ id: mcpToolKey('workspace', tool.name), name: tool.name, description: tool.description })),
+      ...mcpConfig.entries.filter(entry => entry.transport === 'builtin').flatMap(entry =>
+        (entry.catalog ?? []).map(({ name, description }) => ({ id: mcpToolKey(entry.id, name), name, description }))),
       ...qqTools.map(tool => ({ id: mcpToolKey('qq', tool.name), name: tool.name, description: tool.description })),
       ...(await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools.map(tool => ({ id: mcpToolKey('deepseek', tool.name), name: tool.name, description: tool.description })) : [],
       ...mcpConfig.entries.filter(entry => entry.transport !== 'builtin').flatMap(entry => (entry.catalog ?? []).map(tool => ({ id: mcpToolKey(entry.id, tool.name), name: tool.name, description: `${entry.name} · ${tool.description ?? tool.name}` }))),
     ],
     contacts: directory.list(bot.appId() ?? ''),
   })
+  if (url.pathname === '/api/memories' || url.pathname === '/api/model-tasks') {
+    const appId = bot.appId()
+    const kind = url.searchParams.get('kind')
+    const target = url.searchParams.get('target')
+    if (url.pathname === '/api/model-tasks' && !kind && !target) return json(response, 200, appId ? store.data.tasks({ appId }) : [])
+    if (!appId || !target || (kind !== 'group' && kind !== 'private')) return json(response, 400, { error: '请选择会话。' })
+    const scope = { appId, kind, target } as const
+    return json(response, 200, url.pathname === '/api/memories' ? store.data.memories(scope) : store.data.tasks(scope))
+  }
   if (url.pathname === '/api/trajectory' || url.pathname === '/api/trajectory/event') {
     const kind = url.searchParams.get('kind')
     const target = url.searchParams.get('target')

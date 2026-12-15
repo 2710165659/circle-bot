@@ -118,15 +118,14 @@ export class GroupAgent {
           void action().catch(() => {})
         }
         const control: ConversationRun = {
-          prompt: (message, inputs) => {
+          prompt: (message, inputs, memory) => {
             if (session.controller.signal.aborted) return
             const entries = session.history.filter(entry => !entry.contextPrompt)
             for (const [index, input] of inputs.entries()) {
               if (entries[index]?.imageUrls?.length) entries[index].modelInput = input
             }
-            const current = session.history.find(entry => entry.contextPrompt)
-            if (current) Object.assign(current, { message, timestamp: message.timestamp })
-            else session.history.unshift({ role: 'system', text: '', timestamp: message.timestamp, message, contextPrompt: true })
+            const prompts = memory ? [message, memory] : [message]
+            session.history = [...prompts.map(message => ({ role: 'system' as const, text: '', timestamp: message.timestamp, message, contextPrompt: true })), ...entries]
             this.changed(scope, session)
           },
           interrupt: interrupted,

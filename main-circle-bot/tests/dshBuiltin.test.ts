@@ -7,7 +7,7 @@ import { dshConnection } from '../server/mcps/dsh/connection.js'
 test('DSH is builtin with seven tools and no stored connection secrets', () => {
   const config = new MCPConfig()
   const settings = config.parse({ entries: config.entries })
-  assert.deepEqual(settings.entries.map(entry => entry.id), ['qq', 'deepseek', 'dsh', 'workspace'])
+  assert.deepEqual(settings.entries.map(entry => entry.id), ['qq', 'deepseek', 'dsh', 'workspace', 'memory', 'tasks'])
   const entry = settings.entries.find(entry => entry.id === 'dsh')!
   assert.equal(entry.transport, 'builtin')
   assert.equal(entry.catalog?.length, 7)

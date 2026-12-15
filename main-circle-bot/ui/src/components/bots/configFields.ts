@@ -21,7 +21,7 @@ export function newConfig(catalog: ConfigCatalog): BotEntry {
   return {
     id: crypto.randomUUID(), name: '', enabled: false, builtin: false, kind: 'custom',
     groups: [], people: [], prompt: '', modelId: catalog.models[0]?.id ?? null,
-    tools: catalog.tools.filter(tool => tool.id.startsWith('mcp:qq/')).map(tool => tool.id),
+    tools: catalog.tools.filter(tool => /^mcp:(qq|memory|tasks)\//.test(tool.id)).map(tool => tool.id),
     skills: [], commands: [], trigger: defaultMessageTrigger(),
   }
 }
@@ -33,7 +33,7 @@ export function configFields(entry: BotEntry, catalog: ConfigCatalog) {
     model: model?.name || model?.model || '未选择',
     trigger: trigger ?? '未设置',
     prompt: entry.prompt.trim() || '未设置',
-    tools: `${entry.tools.length} 项`,
+    tools: `${catalog.tools.filter(tool => entry.tools.includes(tool.id)).length} 项`,
     skills: entry.skills.length ? entry.skills.map(id => catalog.skills.find(skill => skill.id === id)?.name).join('、') : '未启用',
     commands: entry.commands.map(command => `/${command}`).join('  ') || '未启用',
   }

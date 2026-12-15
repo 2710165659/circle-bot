@@ -1,14 +1,15 @@
+import { memoryTools } from '../mcps/memory/tools.js'
+import { taskTools } from '../mcps/tasks/tools.js'
 import { dataDirectory } from '../config/paths.js'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import { writeConfig } from './writeConfig.js'
 import type { AIConfig } from './AIConfig.js'
-import type { MCPConfig } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import type { SkillLibrary } from '../storage/SkillLibrary.js'
 import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
-import { qqTools, historyImageToolName } from '../mcps/qqbot-mcp-bridge/tools.js'
-import { defaultPrompts } from '../../shared/defaultPrompts.js'
+import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
+import { defaultPrompts, qqDeliveryInstruction } from '../../shared/defaultPrompts.js'
 import { defaultMessageTrigger, messageTriggerError } from '../../shared/MessageTrigger.js'
 
 const triggerSchema = z.object({
@@ -47,6 +48,13 @@ export class BotConfig {
     try {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
       this.entries = schema.parse(saved).entries
+      for (const entry of this.entries) {
+        if (entry.kind === 'custom') continue
+        const previous = entry.kind === 'group'
+          ? 'You are Circle Bot in a QQ group conversation. Reply only when explicitly mentioned or clearly addressed; otherwise remain silent and do not call delivery tools.'
+          : 'You are Circle Bot in a private QQ conversation.'
+        if (entry.prompt === previous + '\n' + qqDeliveryInstruction) entry.prompt = defaultPrompts[entry.kind]
+      }
       if (skillLibrary) {
         const available = new Set(await skillLibrary.ids())
         this.entries = this.entries.map(entry => ({ ...entry, skills: entry.skills.filter(id => available.has(id)) }))
@@ -54,16 +62,20 @@ export class BotConfig {
       return
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     const modelId = aiConfig.entries[0]?.id ?? null
-    const tools = [...qqTools.map(tool => mcpToolKey('qq', tool.name)), mcpToolKey('qq', historyImageToolName)]
+    const tools = [
+      ...qqTools.map(tool => mcpToolKey('qq', tool.name)),
+      ...memoryTools.map(tool => mcpToolKey('memory', tool.name)),
+      ...taskTools.map(tool => mcpToolKey('tasks', tool.name)),
+    ]
     this.entries = (['group', 'private'] as const).map(kind => ({
       id: kind, kind, name: kind === 'group' ? '兜底群聊' : '兜底私聊', enabled: !!modelId,
       builtin: true, groups: [], people: [], prompt: defaultPrompts[kind], modelId,
-      tools: [...new Set(tools)], skills: [], commands: ['new', 'compact', 'stop'], trigger: defaultMessageTrigger(),
+      tools: [...tools], skills: [], commands: ['new', 'compact', 'stop'], trigger: defaultMessageTrigger(),
     }))
     await this.save()
   }
 
-  async save(value?: unknown, aiConfig?: AIConfig, mcpConfig?: MCPConfig, skillIds: string[] = []) {
+  async save(value?: unknown, aiConfig?: AIConfig, skillIds: string[] = []) {
     const entries = value === undefined ? this.entries : schema.parse(value).entries
     if (value !== undefined) {
       const ids = new Set<string>()
@@ -76,7 +88,6 @@ export class BotConfig {
         if (entry.enabled && !entry.modelId) throw new Error('启用会话配置请先选择模型。')
         if (entry.enabled && entry.modelId && aiConfig && !aiConfig.get(entry.modelId)) throw new Error('所选模型不存在。')
         if (entry.builtin && (entry.groups.length || entry.people.length)) throw new Error('兜底配置不能直接分配会话。')
-        if (entry.enabled && entry.tools.some(tool => tool.startsWith('mcp:deepseek/')) && mcpConfig && !(await mcpConfig.deepSeekSettings())?.apiKey) throw new Error('请先设置 DeepSeek API Key。')
         if (entry.skills.some(skill => !skillIds.includes(skill))) throw new Error('会话配置引用了不存在的 Skill。')
       }
       for (const id of ['group', 'private']) if (!ids.has(id)) throw new Error('内置兜底会话配置不可删除。')

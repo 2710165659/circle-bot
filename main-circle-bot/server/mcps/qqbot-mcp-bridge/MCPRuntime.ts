@@ -1,3 +1,5 @@
+import { callMemoryTool, memoryTools } from '../memory/tools.js'
+import { callTaskTool, taskTools } from '../tasks/tools.js'
 import { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 import { dshConnection } from '../dsh/connection.js'
 import type { DshIntegration } from '../dsh/DshIntegration.js'
@@ -73,6 +75,14 @@ export class MCPRuntime {
   private localTools(id: string) {
     const { scope } = this.bridge.permission
     switch (id) {
+      case 'memory': return {
+        definitions: memoryTools,
+        call: (name: string, args: unknown) => callMemoryTool(this.bridge.store.data, scope, name, args),
+      }
+      case 'tasks': return {
+        definitions: taskTools,
+        call: (name: string, args: unknown) => callTaskTool(this.bridge.store.data, scope, name, args),
+      }
       case 'workspace': {
         const workspace = new WorkspaceIntegration({ entries: this.entries })
         return {

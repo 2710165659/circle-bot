@@ -1,3 +1,4 @@
+import { ConversationData } from '../../storage/ConversationData.js'
 import { dataDirectory } from '../../config/paths.js'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -34,6 +35,7 @@ export interface HistoryQuery {
 }
 
 export class MessageStore {
+  readonly data: ConversationData
   readonly db: DatabaseSync
   readonly trajectory: TrajectoryStore
 
@@ -69,6 +71,7 @@ export class MessageStore {
       );
       CREATE TABLE IF NOT EXISTS context_excluded_messages (ref TEXT PRIMARY KEY);
     `)
+    this.data = new ConversationData(this.db)
     this.trajectory = new TrajectoryStore(this.db)
   }
 

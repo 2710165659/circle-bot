@@ -17,7 +17,7 @@ import type { AgentTrajectory } from './AgentTrajectory.js'
 
 import type { ChatEntry } from './GroupAgent.js'
 
-export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length, run?: ConversationRun): Promise<string> {
+export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length, run?: ConversationRun, memory?: string): Promise<string> {
   const provider = aiProvider(settings.protocol)
   const model: Model<typeof provider.api> = {
     id: settings.model, name: settings.modelName || settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
@@ -59,8 +59,10 @@ export async function generateReply(settings: AISettings, history: readonly Chat
       const available = await tools?.() ?? []
       const selected = run ? asynchronousTools(available, run) : available
       const system: Message = { role: 'system', content: `${prompt}\n${qqDeliveryInstruction}`, timestamp: Date.now(), toolsAdded: selected.map(({ name, description, parameters }) => ({ name, description, parameters })) }
-      run?.prompt(system, messages)
-      return { context: { tools: selected, messages: [system, ...context.messages] } }
+      const preferences: Message | undefined = memory ? { role: 'system', content: memory, timestamp: system.timestamp } : undefined
+      run?.prompt(system, messages, preferences)
+      const prefix = preferences ? [system, preferences] : [system]
+      return { context: { tools: selected, messages: [...prefix, ...context.messages] } }
     } : undefined,
   }, event => {
     trajectory?.event(event)

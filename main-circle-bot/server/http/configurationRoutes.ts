@@ -79,7 +79,7 @@ export async function configurationRoutes(request: IncomingMessage, response: Se
   })
   if (url.pathname === '/api/bot-config') return serialize(async () => {
     try {
-      await botRuntimeConfig.save(JSON.parse((await rawBody(request)).toString('utf8')), aiConfig, mcpConfig, await skillLibrary.ids())
+      await botRuntimeConfig.save(JSON.parse((await rawBody(request)).toString('utf8')), aiConfig, await skillLibrary.ids())
       return json(response, 200, { entries: botRuntimeConfig.entries })
     } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : '会话配置保存失败。' }) }
   })

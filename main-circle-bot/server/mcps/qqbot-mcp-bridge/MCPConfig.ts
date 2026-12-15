@@ -1,3 +1,5 @@
+import { memoryTools } from '../memory/tools.js'
+import { taskTools } from '../tasks/tools.js'
 import { dshTools } from '../../../shared/dshTools.js'
 import { dataDirectory } from '../../config/paths.js'
 import { readFile } from 'node:fs/promises'
@@ -43,9 +45,17 @@ function workspace(): MCPEntry {
   return { id: 'workspace', name: '工作区', transport: 'builtin', enabled: true, tools: workspaceTools.map(tool => tool.name), catalog: workspaceTools.map(({ name, description }) => ({ name, description })) }
 }
 
+function builtins(): MCPEntry[] {
+  return [
+    builtin(), deepSeek(), dsh(), workspace(),
+    { id: 'memory', name: '会话记忆', transport: 'builtin', enabled: true, tools: null, catalog: memoryTools.map(({ name, description }) => ({ name, description })) },
+    { id: 'tasks', name: '定时任务', transport: 'builtin', enabled: true, tools: null, catalog: taskTools.map(({ name, description }) => ({ name, description })) },
+  ]
+}
+
 export class MCPConfig {
   readonly file = resolve(dataDirectory, 'config', 'mcp.json')
-  entries: MCPEntry[] = [builtin(), deepSeek(), dsh(), workspace()]
+  entries: MCPEntry[] = builtins()
 
   async load() {
     let saved
@@ -59,21 +69,22 @@ export class MCPConfig {
 
   parse(value: unknown): MCPSettings {
     const settings = schema.parse(value)
+    const reserved = new Set(builtins().map(entry => entry.id))
     const ids = new Set<string>()
     for (const entry of settings.entries) {
       if (ids.has(entry.id)) throw new Error('MCP 标识重复。')
       ids.add(entry.id)
       if (entry.transport === 'builtin') {
-        if (!['qq', 'deepseek', 'dsh', 'workspace'].includes(entry.id)) throw new Error('未知内置 MCP。')
+        if (!reserved.has(entry.id)) throw new Error('未知内置 MCP。')
         continue
       }
-      if (['qq', 'deepseek', 'dsh', 'workspace'].includes(entry.id)) throw new Error('需要保留内置 MCP。')
+      if (reserved.has(entry.id)) throw new Error('需要保留内置 MCP。')
       const url = new URL(entry.url ?? '')
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请填写 HTTP 或 HTTPS 地址。')
       new Headers(entry.headers)
     }
     const external = settings.entries.filter(entry => entry.transport !== 'builtin')
-    return { entries: [builtin(), deepSeek(), dsh(), workspace(), ...external.map(entry => ({ ...entry, enabled: true }))] }
+    return { entries: [...builtins(), ...external.map(entry => ({ ...entry, enabled: true }))] }
   }
 
   publicSettings() {
