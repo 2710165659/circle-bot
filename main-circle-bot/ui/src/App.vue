@@ -117,7 +117,7 @@ onUnmounted(() => {
     <McpPage v-else-if="page === 'mcp'" />
     <SkillsPage v-else-if="page === 'skill'" />
     <BotConfigsPage v-else-if="page === 'bots'" />
-    <ConversationDataPage v-else :key="page" :page="page" />
+    <ConversationDataPage v-else :page="page" />
   </ConsoleLayout>
   <main v-else class="grid min-h-dvh place-items-center bg-base-200 p-4">
     <form class="card w-full max-w-sm border border-base-300 bg-base-100 shadow-sm" @submit.prevent="mustChange || passwordMode ? changePassword() : login()">

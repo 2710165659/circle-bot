@@ -2,7 +2,7 @@ import { fetchManagement, request } from './request.js'
 import type { McpEntry, Skill, Tool } from '../types/settings.js'
 import type { ConversationContact, ConversationKind } from '../../../shared/ConversationContact.js'
 
-export const conversationContacts = () => request<{ contacts: ConversationContact[] }>('/api/conversation-contacts')
+export const conversationContacts = () => request<{ appId?: string; contacts: ConversationContact[] }>('/api/conversation-contacts')
 export const labelConversation = (kind: ConversationKind, id: string, remark: string) => request<{ contacts: ConversationContact[] }>('/api/conversation-contacts/label', { kind, id, remark })
 export const mcpSettings = () => request<{ entries: McpEntry[] }>('/api/mcp')
 export const saveMcpSettings = (entries: (McpEntry & { headers?: Record<string, string> })[]) => request<{ entries: McpEntry[] }>('/api/mcp', { entries })
