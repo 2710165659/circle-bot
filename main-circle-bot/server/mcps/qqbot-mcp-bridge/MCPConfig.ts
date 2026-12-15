@@ -100,11 +100,13 @@ export class MCPConfig {
     this.entries = entries
   }
 
-  async saveDeepSeek(value: { baseUrl: string; apiKey?: string }) {
-    const baseUrl = new URL(value.baseUrl).toString().replace(/\/$/, '')
-    if (!/^https?:/.test(baseUrl) || !value.baseUrl.trim()) throw new Error('请填写有效的 Base URL。')
+  async saveDeepSeek(value: { baseUrl: string; apiKey?: string; clear?: boolean }) {
+    const url = new URL(value.baseUrl)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('请填写有效的 Base URL。')
+    const baseUrl = url.href.replace(/\/$/, '')
+    if (value.clear === true) return this.write(this.entries, { baseUrl, apiKey: '' })
     const current = await this.deepSeekSettings()
-    const apiKey = value.apiKey?.trim() || current?.apiKey
+    const apiKey = value.apiKey?.trim() || (current?.baseUrl === baseUrl ? current.apiKey : '')
     if (!apiKey) throw new Error('请填写 DeepSeek API Key。')
     await this.write(this.entries, { baseUrl, apiKey })
   }

@@ -46,12 +46,12 @@ function openDeepSeekSettings() {
   deepSeekDialog.value?.showModal()
 }
 
-async function submitDeepSeekSettings() {
+async function submitDeepSeekSettings(clear = false) {
   if (busy.value) return
   busy.value = true
   localError.value = ''
   try {
-    deepSeek.value = await saveDeepSeekSettings(deepSeekDraft.value.baseUrl.trim(), deepSeekDraft.value.apiKey)
+    deepSeek.value = await saveDeepSeekSettings(clear ? deepSeek.value.baseUrl : deepSeekDraft.value.baseUrl.trim(), deepSeekDraft.value.apiKey, clear)
     deepSeekDialog.value?.close()
   } catch (cause) { localError.value = errorText(cause) }
   finally { busy.value = false }
@@ -96,18 +96,13 @@ async function discover(entry: McpEntry) {
 <template>
   <SettingsPage class="mcp-page pb-20" :error="error" :loading="!entries">
     <div v-if="entries" class="mcp-groups">
-    <article v-for="entry in entries" :key="entry.id" class="mcp-card">
+    <article v-for="entry in entries" :key="entry.id" class="mcp-card" :class="{ 'mcp-unconfigured': entry.id === 'deepseek' && !deepSeek.hasApiKey }">
       <header class="mcp-group-header">
         <div class="min-w-0">
-          <h2 class="flex flex-wrap items-center gap-2 font-semibold">{{ entry.name }} <span class="badge badge-sm badge-soft" :class="entry.enabled ? 'badge-primary' : ''">{{ entry.transport === 'builtin' ? '内置' : entry.transport }}</span><span v-if="!entry.enabled" class="badge badge-sm">已停用</span></h2>
+          <h2 class="flex flex-wrap items-center gap-2 font-semibold"><span class="inline-flex items-center gap-2 wrap-anywhere">{{ entry.name }} <button v-if="entry.id === 'deepseek'" class="btn btn-square btn-ghost btn-sm" aria-label="DeepSeek 设置" title="设置" @click="openDeepSeekSettings"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"/></svg></button></span> <span class="badge badge-sm badge-soft" :class="entry.enabled ? 'badge-primary' : ''">{{ entry.transport === 'builtin' ? '内置' : entry.transport }}</span><span v-if="!entry.enabled" class="badge badge-sm">已停用</span></h2>
           <p v-if="entry.url" class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ entry.url }}</p>
         </div>
-        <div class="flex items-center gap-2">
-          <span v-if="entry.id === 'deepseek' && !deepSeek.hasApiKey" class="text-xs text-error">请先设置 DeepSeek API Key</span>
-          <template v-if="entry.id === 'deepseek'">
-          <button class="btn btn-square btn-ghost btn-sm" aria-label="DeepSeek 设置" title="设置" @click="openDeepSeekSettings"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"/></svg></button>
-          </template>
-        </div>
+        <span v-if="entry.id === 'deepseek' && !deepSeek.hasApiKey" class="text-xs">未配置 API Key</span>
         <div v-if="entry.transport !== 'builtin'" class="flex flex-wrap gap-2">
           <button class="btn btn-sm" :disabled="busy" @click="discover(entry)">发现工具</button>
           <button class="btn btn-sm" :disabled="busy" @click="open(entry)">编辑</button>
@@ -138,14 +133,18 @@ async function discover(entry: McpEntry) {
     </form>
   </dialog>
   <dialog ref="deepSeekDialog" class="modal" aria-labelledby="deepseek-dialog-title" @cancel="busy && $event.preventDefault()">
-    <form class="modal-box" @submit.prevent="submitDeepSeekSettings">
+    <form class="modal-box" @submit.prevent="submitDeepSeekSettings()">
       <h2 id="deepseek-dialog-title" class="text-lg font-semibold">DeepSeek API 设置</h2>
       <fieldset class="grid gap-4 pt-4" :disabled="busy">
         <label class="field-label">Base URL<input v-model.trim="deepSeekDraft.baseUrl" class="input w-full" type="url" required placeholder="https://api.deepseek.com"></label>
         <label class="field-label">API Key<input v-model="deepSeekDraft.apiKey" class="input w-full" type="password" :placeholder="deepSeek.hasApiKey ? '已保存，留空则保留现有密钥' : 'DeepSeek API Key'" autocomplete="new-password"></label>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
-      <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="deepSeekDialog?.close()">取消</button><button class="btn btn-primary" :disabled="busy">保存</button></div>
+      <div class="modal-action flex-wrap">
+        <button v-if="deepSeek.hasApiKey" type="button" class="btn btn-ghost text-error mr-auto" :disabled="busy" @click="submitDeepSeekSettings(true)">移除密钥</button>
+        <button type="button" class="btn" :disabled="busy" @click="deepSeekDialog?.close()">取消</button>
+        <button class="btn btn-primary" :disabled="busy">保存</button>
+      </div>
     </form>
   </dialog>
 </template>
@@ -153,8 +152,11 @@ async function discover(entry: McpEntry) {
 <style scoped>
 .mcp-page :deep(.page-stack) { gap: 16px; }
 .mcp-groups { display: grid; gap: 16px; }
-.mcp-card { display: grid; grid-template-columns: 160px minmax(0, 1fr); min-width: 0; overflow: hidden; border: 1px solid var(--color-base-300); border-radius: 12px; background: var(--color-base-100); }
+.mcp-card { display: grid; grid-template-columns: 188px minmax(0, 1fr); min-width: 0; overflow: hidden; border: 1px solid var(--color-base-300); border-radius: 12px; background: var(--color-base-100); }
 .mcp-group-header { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 24px 20px; border-right: 1px solid var(--color-base-300); }
+.mcp-card.mcp-unconfigured { background: var(--color-base-200); color: color-mix(in srgb, var(--color-base-content) 65%, transparent); filter: grayscale(1); }
+.mcp-unconfigured .mcp-tool span { color: inherit; }
+.mcp-unconfigured button { color: var(--color-base-content); }
 .mcp-group-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; padding: 8px 24px; }
 .mcp-tool { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 0; }
 .mcp-tool code { font-weight: 600; }
