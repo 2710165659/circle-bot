@@ -7,41 +7,157 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-model', factory: re
     if (!response.ok) throw new Error(result.error || '模型设置加载失败。')
     return result
   }
-  function ModelSettings() {
+  const styles = `
+    .circle-model {
+      --line: color-mix(in srgb, currentColor 12%, transparent);
+      --muted: var(--dsw-alias-label-secondary);
+      --surface: var(--dsw-alias-bg-layer-2);
+      container-type: inline-size;
+      color: var(--dsw-alias-label-primary);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .circle-model :is(select, input, button) {
+      box-sizing: border-box;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      font: inherit;
+      background: var(--surface);
+      color: inherit;
+      cursor: pointer;
+    }
+    .circle-model :is(select, input) { width: 100%; text-overflow: ellipsis }
+    .circle-model input { cursor: text }
+    .circle-model :is(button, select):enabled:hover { border-color: var(--muted) }
+    .circle-model :focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 2px }
+    .circle-model button[type=submit] { padding: 0 16px; background: var(--dsw-alias-label-primary); color: var(--surface) }
+    .circle-model :disabled { opacity: .45; cursor: default }
+    .circle-model header { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 8px 0 14px }
+    .circle-default, .circle-filter { display: flex; align-items: center; gap: 10px }
+    .circle-default label { font-weight: 500; white-space: nowrap }
+    .circle-default select { flex: 1; margin-right: auto; max-width: 60% }
+    .circle-default button { flex: none }
+    .circle-filter { margin: 6px 0 16px }
+    .circle-filter input { background: color-mix(in srgb, currentColor 5%, transparent); border-color: transparent }
+    .circle-filter select { width: auto; flex: none }
+    .circle-row { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) 43%; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line) }
+    .circle-row :is(label, span) { overflow-wrap: anywhere }
+    .circle-row select.inherited { color: var(--muted) }
+    .circle-row option { color: var(--dsw-alias-label-primary) }
+    .circle-model p { color: var(--muted); text-align: center; padding: 32px 0; margin: 0 }
+    .circle-model [role=alert], .circle-model [aria-invalid=true] { color: var(--dsw-alias-error-primary, #cf4444) }
+    .circle-model [role=alert] { margin-top: 10px; overflow-wrap: anywhere }
+    @container (max-width: 440px) {
+      .circle-row { grid-template-columns: minmax(0, 1fr); gap: 6px }
+      .circle-default { flex-wrap: wrap; gap: 8px }
+      .circle-default select { order: 1; flex-basis: 100%; max-width: none }
+      .circle-default label { margin-right: auto }
+      .circle-model :is(select, input) { height: 38px }
+    }
+  `
+  function ModelSettings({ useWorkspaces }) {
+    const workspaces = useWorkspaces(state => state.items)
     const [data, setData] = useState()
-    const [saved, setSaved] = useState('')
+    const [defaultModel, setDefault] = useState('')
+    const [assignments, setAssignments] = useState(new Map())
+    const [query, setQuery] = useState('')
+    const [filter, setFilter] = useState('all')
     const [error, setError] = useState('')
     const [busy, setBusy] = useState(false)
-    const accept = value => { setData(value); setSaved(JSON.stringify({ defaultModel: value.defaultModel, overrides: value.overrides })) }
-    useEffect(() => { let active = true; request().then(value => { if (active) accept(value) }).catch(error => { if (active) setError(error.message) }); return () => { active = false } }, [])
-    const update = (index, field, value) => setData(current => ({ ...current, overrides: current.overrides.map((item, position) => position === index ? { ...item, [field]: value } : item) }))
-    const select = (value, onChange, id, inherit = false) => h('select', { id, name: id, value, required: true, onChange: event => onChange(event.target.value) }, h('option', { value: '' }, inherit ? '选择模型' : '请选择默认模型'), ...data.models.map(model => h('option', { key: model.id, value: model.id }, `${model.name} · ${model.protocol}`)), ...(value && !data.models.some(model => model.id === value) ? [h('option', { key: 'missing', value, disabled: true }, '原模型已删除，请重新选择')] : []))
-    const field = (label, id, control) => h('div', { className: 'circle-model-field' }, h('label', { htmlFor: id }, label), control)
-    const submit = async event => {
+    const [attempt, setAttempt] = useState(0)
+
+    function accept(value) {
+      setData(value)
+      setDefault(value.defaultModel)
+      setAssignments(new Map(value.overrides.map(item => [item.workspaceId, item.modelId])))
+      setError('')
+    }
+    useEffect(() => {
+      let active = true
+      request().then(value => {
+        if (active) accept(value)
+      }).catch(error => {
+        if (active) setError(error.message)
+      })
+      return () => { active = false }
+    }, [attempt])
+
+    function assign(id, value) {
+      const next = new Map(assignments)
+      if (value) next.set(id, value)
+      else next.delete(id)
+      setAssignments(next)
+      setError('')
+    }
+    async function submit(event) {
       event.preventDefault()
       setBusy(true)
       setError('')
-      try { accept(await request({ defaultModel: data.defaultModel, overrides: data.overrides })) } catch (error) { setError(error.message) } finally { setBusy(false) }
+      try {
+        const overrides = Array.from(assignments, ([workspaceId, modelId]) => ({ workspaceId, modelId }))
+        accept(await request({ defaultModel, overrides }))
+      } catch (error) {
+        setError(error.message)
+      } finally {
+        setBusy(false)
+      }
     }
-    return h('div', { className: 'circle-model' },
-      h('style', null, `.circle-model{display:grid;gap:24px;padding:4px 0;color:var(--dsw-alias-label-primary);font:inherit}.circle-model form{display:grid;gap:24px}.circle-model p{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7}.circle-model-field{display:grid;gap:8px;min-width:0}.circle-model label,.circle-model legend{font-size:14px}.circle-model select,.circle-model input{box-sizing:border-box;width:100%;min-height:42px;padding:9px 12px;border:1px solid var(--dsw-alias-border-main,#888);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:inherit;font:inherit}.circle-model button{min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--dsw-alias-border-main,#888);background:var(--dsw-alias-bg-layer-2);color:inherit;cursor:pointer;font:inherit}.circle-model button:disabled{opacity:.5;cursor:default}.circle-model button[type=submit]{background:var(--dsw-alias-label-primary,#171717);color:var(--dsw-alias-bg-layer-2,#fff)}.circle-model fieldset{min-width:0;margin:0;padding:16px;display:grid;gap:16px;border:1px solid var(--dsw-alias-border-main,#888);border-radius:12px}.circle-model-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.circle-model-actions{display:flex;gap:10px;justify-content:flex-end}.circle-model-error{color:var(--dsw-alias-error-primary,#ba2828)}.circle-model :focus-visible{outline:2px solid currentColor;outline-offset:3px}@media(max-width:520px){.circle-model-grid{grid-template-columns:1fr}}`),
-      error && h('div', { role: 'alert', className: 'circle-model-error' }, error),
-      !data ? h('button', { type: 'button', onClick: () => { setError(''); request().then(accept).catch(error => setError(error.message)) } }, error ? '重新加载' : '正在加载…') :
-        h('form', { onSubmit: submit, 'aria-label': '模型分配', 'aria-busy': busy },
-          h('p', null, '自动同步 Circle Bot 管理端已保存的模型。工作区未单独配置时使用默认模型。'),
-          field('默认模型', 'circle-default-model', select(data.defaultModel, value => setData({ ...data, defaultModel: value }), 'circle-default-model')),
-          data.models.length === 0 && h('p', null, '暂无可用模型，请先到 Circle Bot 管理端添加。'),
-          ...data.overrides.map((item, index) => h('fieldset', { key: index },
-            h('legend', null, `工作区 ${index + 1}`),
-            field('生效工作区', `circle-workspace-${index}`, h('select', { id: `circle-workspace-${index}`, value: item.workspaceId, required: true, onChange: event => update(index, 'workspaceId', event.target.value) },
-              h('option', { value: '' }, '选择工作区'),
-              ...data.workspaces.map(workspace => h('option', { key: workspace.workspaceId, value: workspace.workspaceId }, workspace.name)),
-              ...(item.workspaceId && !data.workspaces.some(workspace => workspace.workspaceId === item.workspaceId) ? [h('option', { value: item.workspaceId, disabled: true }, '工作区已移除，请重新选择')] : []))),
-            field('使用模型', `circle-model-${index}`, select(item.modelId, value => update(index, 'modelId', value), `circle-model-${index}`, true)),
-            h('div', { className: 'circle-model-actions' }, h('button', { type: 'button', onClick: () => setData({ ...data, overrides: data.overrides.filter((_, position) => position !== index) }) }, '移除覆盖')))),
-          h('div', { className: 'circle-model-actions' },
-            h('button', { type: 'button', disabled: busy, onClick: () => setData({ ...data, overrides: [...data.overrides, { workspaceId: '', modelId: '' }] }) }, '添加工作区覆盖'),
-            h('button', { type: 'submit', disabled: busy || saved === JSON.stringify({ defaultModel: data.defaultModel, overrides: data.overrides }) }, busy ? '保存中…' : '保存'))))
+    if (!data) return error ? h('div', { role: 'alert' }, error, h('button', { onClick: () => {
+      setError('')
+      setAttempt(attempt + 1)
+    } }, '重新加载')) : '正在加载…'
+    if (!data.models.length) return h('p', null, '暂无可用模型，请先在 Circle Bot 管理端添加模型。')
+
+    const models = new Map(data.models.map(model => [model.id, model]))
+    const titles = new Map(workspaces.map(item => [item.workspaceId, item.title]))
+    const rows = new Map(data.workspaces.map(item => [item.workspaceId, titles.get(item.workspaceId) ?? item.name]))
+    const changed = defaultModel !== data.defaultModel || assignments.size !== data.overrides.length ||
+      data.overrides.some(item => assignments.get(item.workspaceId) !== item.modelId)
+    const invalid = Array.from(assignments.keys()).filter(id => !rows.has(id) || !models.has(assignments.get(id)))
+    const term = query.trim().toLowerCase()
+    const visible = Array.from(rows).filter(([id, title]) => {
+      if (filter === 'assigned' && !assignments.has(id)) return false
+      if (filter === 'default' && assignments.has(id)) return false
+      return title.toLowerCase().includes(term) || id.toLowerCase().includes(term)
+    })
+    function selectModel(id, value, change, inherit = false) {
+      const missing = value && !models.has(value)
+      const fallback = models.get(defaultModel)?.name
+      return h('select', {
+        id, value, disabled: busy, className: !value ? 'inherited' : undefined,
+        'aria-invalid': !!missing, onChange: event => change(event.target.value),
+        title: models.get(value)?.name ?? fallback,
+      },
+      inherit && h('option', { value: '' }, fallback ? `跟随默认 · ${fallback}` : '跟随默认'),
+      missing && h('option', { value, disabled: true }, '模型已删除，请重新选择'),
+      data.models.map(model => h('option', { key: model.id, value: model.id }, `${model.name} · ${model.protocol}`)))
+    }
+    return h('form', { className: 'circle-model', onSubmit: submit, 'aria-label': '模型分配', 'aria-busy': busy },
+      h('style', null, styles),
+      h('header', null,
+        h('div', { className: 'circle-default' },
+          h('label', { htmlFor: 'circle-default-model' }, '默认模型'),
+          selectModel('circle-default-model', defaultModel, setDefault),
+          changed && h('button', { type: 'button', disabled: busy, onClick: () => accept(data) }, '撤销'),
+          h('button', { type: 'submit', disabled: busy || !changed || !models.has(defaultModel) || invalid.length > 0 }, busy ? '保存中…' : '保存')),
+        error && h('div', { role: 'alert' }, error),
+        invalid.length > 0 && h('div', { role: 'alert' }, '部分工作区或模型已删除，请重新分配或移除失效项。')),
+      invalid.filter(id => !rows.has(id)).map(id => h('div', { key: id, className: 'circle-row' },
+        h('span', null, `已移除的工作区 · ${id}`),
+        h('button', { type: 'button', disabled: busy, onClick: () => assign(id, '') }, '移除分配'))),
+      rows.size > 0 && h('div', { className: 'circle-filter' },
+        h('input', { type: 'search', value: query, placeholder: '搜索名称、备注或 ID', 'aria-label': '搜索工作区', onChange: event => setQuery(event.target.value) }),
+        h('select', { value: filter, 'aria-label': '筛选分配方式', onChange: event => setFilter(event.target.value) },
+          h('option', { value: 'all' }, `全部工作区 (${rows.size})`),
+          h('option', { value: 'assigned' }, '单独分配'),
+          h('option', { value: 'default' }, '跟随默认'))),
+      visible.map(([id, title]) => h('div', { key: id, className: 'circle-row' },
+        h('label', { htmlFor: `circle-model-${id}` }, title),
+        selectModel(`circle-model-${id}`, assignments.get(id) ?? '', value => assign(id, value), true))),
+      !visible.length && h('p', null, rows.size ? '没有匹配的工作区' : '暂无工作区'))
   }
   return { inject: ['slots'], apply(ctx) {
     ctx.effect(() => {

@@ -1,6 +1,5 @@
 import { createSync } from './sync.js'
 import { Service } from '@deepseek-ai/cordis'
-import { workspaceOptions } from './workspaces.js'
 import { ModelStore } from './store.js'
 import { registerModelRoutes } from './routes.js'
 import { createModelRuntime } from './runtime.js'
@@ -12,7 +11,7 @@ export async function apply(ctx) {
   await store.load()
   const synchronize = createSync(ctx, store)
   const sync = async () => {
-    store.workspaces = workspaceOptions(ctx.workspaceRegistry.list(), store.data, store.home)
+    store.workspaces = ctx.workspaceRegistry.list().map(({ id, path, title }) => ({ workspaceId: id, path, name: title }))
     await synchronize()
   }
   class CircleDefaultModel extends Service {
