@@ -37,6 +37,14 @@ export function contextRow(entry: TrajectoryContextEntry): ContextRow {
     if (data.name) meta.push(String(data.name))
     const { text: _, ...metadata } = data
     sections.push({ label: '消息信息', text: formatted(metadata), code: true, folded: true })
+  } else if (entry.role === 'system' && data.event === 'global_memory') {
+    label = '全局记忆'
+    preview = (data.memories ?? []).map((item: { content: string }) => item.content).join(' · ') || '暂无记忆'
+    sections.push({ label, text: formatted(data), code: true })
+  } else if (entry.role === 'system' && data.event === 'scheduled_task') {
+    label = '定时任务'
+    preview = data.prompt
+    sections.push({ label, text: formatted(data), code: true })
   } else if (entry.role === 'system' && data.event) {
     label = data.event === 'tool_task_completed' ? '后台工具完成' : data.event === 'dsh_task_completed' ? 'DSH 任务完成' : '系统事件'
     const result = object(data.result)

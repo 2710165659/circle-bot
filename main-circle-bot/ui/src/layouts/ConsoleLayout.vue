@@ -6,7 +6,7 @@ import NavIcon from '../components/NavIcon.vue'
 import { labels, navigation } from '../router/navigation.js'
 import type { Page } from '../router/navigation.js'
 
-defineProps<{ page: Page; account?: string; avatar?: string; authenticated?: boolean }>()
+defineProps<{ page: Page; avatar?: string; authenticated?: boolean }>()
 const drawer = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ logout: []; changePassword: [] }>()
 const openingDsh = ref(false)
@@ -33,8 +33,7 @@ async function openDsh() {
       <a class="skip-link" href="#main-content">跳到主要内容</a>
       <header class="navbar min-h-16 shrink-0 gap-1 sm:gap-3 border-b border-base-300 bg-base-100 px-4 sm:px-7">
         <button type="button" class="btn btn-square btn-ghost btn-sm lg:hidden" aria-label="打开导航" aria-controls="sidebar" :aria-expanded="drawer" @click="drawer = !drawer"><NavIcon name="menu" /></button>
-        <h1 class="font-semibold lg:sr-only">{{ labels[page] }}</h1>
-        <span class="hidden text-sm font-medium text-base-content/65 lg:inline">{{ page === 'status' ? '运行概览' : account || '管理台' }}</span>
+        <h1 class="shrink-0 font-semibold">{{ page === 'status' ? '运行概览' : labels[page] }}</h1>
         <div id="page-actions" class="ml-auto flex min-w-0 items-center gap-2"></div>
         <div v-if="authenticated" class="flex shrink-0 items-center gap-2">
           <div class="relative">

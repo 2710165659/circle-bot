@@ -1,6 +1,8 @@
 <script setup lang="ts">
 const props = defineProps<{ name: keyof typeof paths }>()
 const paths = {
+  memory: 'M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
   refresh: 'M20 11a8 8 0 0 0-14-4L3 10m0-6v6h6m-5 3a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
   logout: 'M10 4H5v16h5m-1-8h12m-5-5 5 5-5 5',
   arrow: 'm9 6 6 6-6 6',

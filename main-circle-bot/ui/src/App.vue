@@ -6,6 +6,7 @@ import ModelPage from './views/ModelPage.vue'
 import StatusPage from './views/StatusPage.vue'
 import MessagesPage from './views/MessagesPage.vue'
 import SkillsPage from './views/SkillsPage.vue'
+import ConversationDataPage from './views/ConversationDataPage.vue'
 import BotConfigsPage from './views/BotConfigsPage.vue'
 import type { ManagementOverview } from '../../shared/ManagementStatus.js'
 import { cachedAvatar } from './utils/avatarCache.js'
@@ -109,13 +110,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <ConsoleLayout v-if="authenticated && !mustChange && !passwordMode" v-model="drawer" :page="page" :account="status?.account?.username" :avatar="avatar" :authenticated="authenticated" @logout="logout" @change-password="passwordMode = true">
+  <ConsoleLayout v-if="authenticated && !mustChange && !passwordMode" v-model="drawer" :page="page" :avatar="avatar" :authenticated="authenticated" @logout="logout" @change-password="passwordMode = true">
     <StatusPage v-if="page === 'status'" :status="status" :avatar="avatar" :loading="loading" :error="statusError" @refresh="loadStatus(true)" @changed="loadStatus(true)" @failure="showFailure" />
     <MessagesPage v-else-if="page === 'messages'" />
     <ModelPage v-else-if="page === 'ai'" @failure="showFailure" />
     <McpPage v-else-if="page === 'mcp'" />
     <SkillsPage v-else-if="page === 'skill'" />
-    <BotConfigsPage v-else />
+    <BotConfigsPage v-else-if="page === 'bots'" />
+    <ConversationDataPage v-else :key="page" :page="page" />
   </ConsoleLayout>
   <main v-else class="grid min-h-dvh place-items-center bg-base-200 p-4">
     <form class="card w-full max-w-sm border border-base-300 bg-base-100 shadow-sm" @submit.prevent="mustChange || passwordMode ? changePassword() : login()">
