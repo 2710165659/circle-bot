@@ -1,5 +1,9 @@
 # Circle Web
 
-通过 bundle patch 移除 DSH 原模型页及其首次使用弹窗、账号登录和意见反馈入口、Agent 预设界面。侧栏直接使用 DSH 设置入口。
+此插件通过 [cordis.patch.yml](cordis.patch.yml) 配置 DSH 原生网页。管理台顶栏的 DSH 按钮会打开当前实例，登录由 [Circle API](../dsh-plugin-circle-api/README.md) 和主服务代理处理。
 
-由 `cicle-bot-profile` 自动加载，不修改 DSH 安装文件。新模型设置由 `dsh-plugin-circle-model` 提供。
+- 「模型」展示管理端同步的供应商和模型能力。编辑入口位于 Circle Bot 的「AI 配置 → 模型」。
+- 「工作区分配」由 [模型插件](../dsh-plugin-circle-model/README.md) 提供，用于选择各工作区的执行模型。
+- 「Skill」按来源展示可用技能。
+
+档案关闭账号通知、凭据引导与 Agent 预设选择。调整插件组合后，从仓库根目录重新运行 `./start.ps1`。

@@ -1,33 +1,34 @@
-# Circle Bot 管理端
+# Circle Bot 主服务
 
-## DSH 执行器
+主服务接收 QQ 事件，按机器人账号、会话类型和 OpenID 维护模型上下文。管理台和模型工具共用同一套会话数据。
 
-项目通过内置 MCP 连接 DSH `0.3.0-rc.2`。在会话配置的「可用工具」中勾选需要的 DSH 工具。
+## 本地启动
 
-收到群聊或私聊消息时，自动创建或复用 `$DSH_HOME/chat/<kind>-<appId>-<target>` 工作区。`dsh_send` 省略 `sessionId` 时新建会话，`dsh_send_batch` 整批共用一个新会话。显式指定同一工作区的 `sessionId` 可续聊。每项独立任务使用新 `idempotencyKey`，重试时沿用原键。完成结果自动送回原聊天的模型队列。
+在仓库根目录使用 PowerShell 7 和 Node.js `^24.22.3` 或 `>=26.13.1`。
 
-在 Skill 库上传 Markdown、ZIP 或 `.skill` 包。在会话配置中勾选后，下一次模型调用会按名称同步到工作区 `skills/<name>/SKILL.md`。DSH 设置的「Skill」页可查看全局和工作区 Skill。
+```powershell
+npm ci --prefix main-circle-bot
+npm ci --prefix dsh-circle-bot
+```
 
-详细安装和接口约定见 [DSH Circle API](../dsh-circle-bot/dsh-plugin-circle-api/README.md)。
+首次运行时参照 [环境配置](../.env.example) 创建 `.env`。执行 `./start.ps1`，打开脚本输出的管理台地址。初始密码为 `admin`，首次登录后设置新密码。执行 `./stop.ps1` 停止服务。
 
-## 统一启动与数据目录
+## 接通对话
 
-从仓库根目录使用 `./start.ps1`，从根目录 `.env` 加载环境变量，同时启动 DSH 精简 profile、管理端服务和 Vite dev 页面。已启动时自动重启；完成后只显示管理台地址。使用 `./stop.ps1` 停止脚本管理的全部服务；没有运行中服务时会报出明确提示，不执行停止操作。子项目内的 start/stop 脚本已移除。
+1. 在「状态」添加 QQ 机器人，在「AI 配置 → 模型」保存模型并测试连接。
+2. 在「会话配置」选择回复模型、触发条件和可用工具，启用群聊或私聊配置。自定义配置优先于对应兜底配置。
+3. 需要子任务时启用 `dsh_send` 和工作区工具。上传 Skill 后在会话中勾选，下一次模型请求会同步资源。
+4. 在「对话记录 → 模型上下文」核对实际请求。QQ 用户通过 `qq_send`、`qq_send_image` 和 `qq_send_file` 收到回复。
 
-`.env.example` 提供配置模板。`CIRCLE_DATA_DIR=./data` 指定管理数据目录，`DSH_HOME=./data/dsh-home` 指定 DSH 数据目录，两个相对路径都以仓库根目录解析。管理台后端端口为 `CIRCLE_UI_PORT`，dev 页面端口为 `CIRCLE_WEB_PORT`，DSH 端口为 `DSH_PORT`。`CIRCLE_DSH_WEB_PORT=0` 表示网页代理自动选择空闲本地端口。
+## 数据与调度
 
-`CIRCLE_DSH_API_TOKEN` 和 `CIRCLE_DSH_MCP_TOKEN` 分别供两个插件使用；由于 MCP 同时经过全局鉴权，两者设置为相同值。令牌只在环境变量中配置。运行日志与进程状态位于 `.local/runtime`。
+`CIRCLE_DATA_DIR` 下的 `config` 保存配置，`db/messages.sqlite` 保存消息、上下文、记忆和任务。同一来源的用户消息、后台完成事件和定时唤醒按到达顺序处理。
 
-右上角头像左侧的官方 DSH 图标打开经过鉴权的网页代理。代理保留 DSH 根资源路径、流式 HTTP 与 WebSocket，支持原生页面操作，API 令牌和 DSH 原生浏览器认证 Cookie 均保留在后端。管理台登出后新的代理请求也会失效。
+- `/stop` 停止当前工作并保留上下文。`/new` 清空模型上下文。长期记忆独立存储。
+- [记忆工具](server/mcps/memory/tools.ts) `memory_*` 管理本会话的偏好。[定时任务工具](server/mcps/tasks/tools.ts) `task_*` 设置一次性模型唤醒。`qq_schedule_send` 到点直接投递预先指定的内容。
 
-## 会话与消息
+## 验证
 
-`/new` 会立即取消当前 QQ 聊天的模型请求、MCP 调用和待处理输入，并清空上下文；其他聊天不受影响。DSH 任务完成回调采用同样的可插话调度；重置会话时停止该聊天的旧 DSH 任务跟踪，并请求清队列、中断执行。取消后迟到的结果不再重新进入模型。
+在仓库根目录运行 `npm test --prefix main-circle-bot` 和 `npm run build --prefix main-circle-bot`。联调时单独指定数据目录、DSH 主目录和端口，设 `CIRCLE_QQ_EVENTS=off` 并接入本地模拟模型。
 
-`/stop` 停止当前聊天的模型请求、工具调用及待处理任务，保留上下文，之后可以继续对话。与 `/new` 一样，需要在会话配置的全局命令中启用，群聊中仅 @ 机器人时生效。已经在外部服务完成的操作无法撤销；DSH 会收到清队列和中断请求，旧任务完成通知会停止跟踪。
-
-模型上下文保存在 SQLite 的 `model_contexts` 表中，重启后恢复。对话记录的「模型上下文」可查看当前系统提示词、工具定义、模型输入、工具调用参数和结果，也可切换到完整 JSON。
-
-每个聊天使用独立的 FIFO 队列。用户消息和后台完成事件串行交给模型。普通工具等待期间收到新事件时，调用转为后台执行，先返回一条 `running` 回执，完成后通过 `system` 事件提供结果。
-
-`qq_send`、`qq_send_image`、`qq_send_file` 始终同步等待实际发送结果。模型普通文本仅供内部使用。
+[管理台](ui/README.md) · [QQ SDK](server/qqbot-sdk/README.md) · [DSH 档案](../dsh-circle-bot/cicle-bot-profile/README.md)

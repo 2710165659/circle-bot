@@ -1,52 +1,23 @@
-# Circle Bot DSH API
+# Circle API
 
-独立 DSH bundle，提供全局 API 鉴权及 Circle Bot 会话管理。所有 Web HTTP 路径与 WebSocket upgrade 都要求 `Authorization: Bearer <token>`，包含页面、静态资源、DSH 原生接口和 MCP。没有令牌时插件拒绝启用。鉴权通过 Node HTTP 服务器的统一事件入口执行，不依赖路由注册顺序。
+为 [Circle Bot 主服务](../../main-circle-bot/README.md) 提供 DSH 工作区、会话与任务接口。HTTP 和 WebSocket 使用 `CIRCLE_DSH_API_TOKEN` 校验 Bearer 请求。管理台通过受控代理打开原生网页。
 
-## 启动
+## 请求
 
-从项目根目录运行：
+接口均使用 `POST` 和 JSON，请求路径统一以 `/circle-api/` 开头。`source` 包含 `appId`、`kind`（`group` 或 `private`）和 `target`，由主服务从 QQ 来源生成。
 
-```powershell
-$env:CIRCLE_DSH_API_TOKEN = '自行设置的高强度令牌'
-./start.ps1
-```
-
-启动脚本注册 `cicle-bot-profile` 中的本地插件，使用项目锁定的 DSH `0.3.0-rc.2`。
-
-配置项 `token` 默认从 `CIRCLE_DSH_API_TOKEN` 读取，`home` 从 `DSH_HOME` 读取，必须为绝对路径。普通浏览器导航不会附带 Bearer 请求头；此档案用于 API 通信，浏览器访问也需要能注入该请求头的客户端或可信代理。插件不提供免鉴权页面或查询参数令牌。
+| 路径 | 主要输入 | 用途 |
+| --- | --- | --- |
+| `browser/session` | 空对象 | 获取原生网页登录入口 |
+| `conversations/ensure` | `source` | 确保工作区存在 |
+| `sessions/create` | `source`、可选 `idempotencyKey` | 新建会话，同键重试复用原结果 |
+| `sessions/list` | `workspaceId`、`cursor`、`limit` | 分页读取会话 |
+| `sessions/interrupt` | `sessionId` | 清理排队请求并中断运行 |
+| `tasks/read` | `sessionId`、`requestId` | 查询对应轮次的状态与回复 |
+| `workspace/list` | `source`、可选 `path` | 列出目录 |
+| `workspace/read` | `source`、`path` | 读取字节和可用的文本内容 |
+| `workspace/write` | `source`、`path`、`write` | 创建或替换 UTF-8 文本文件 |
 
 ## 工作区
 
-工作区目录固定为 `$DSH_HOME/chat/<kind>-<appId>-<target>`，例如 `chat/group-123-abc`、`chat/private-123-user`。kind 区分群聊与私聊，appId 防止不同机器人账号的同名来源冲突。只允许字母、数字、下划线和连字符，创建后检查真实路径，阻止子目录符号链接越界。
-
-通过宿主 `workspaceController.create` 注册工作区，通过 `sessionController.create` 创建并关联 DSH 会话。默认会话绑定持久化在 `$DSH_HOME/circle-bot/bindings`，不会与 DSH 的 `sessions` 事件存储目录混用。同一来源的会话创建串行处理。`ensure` 仅确保工作区存在，创建新会话会更新该来源的默认绑定。重试同一来源、操作和 `idempotencyKey` 时复用相同会话。
-
-## API
-
-以下接口均为 POST JSON，均需 Bearer 请求头：
-
-| 路径 | 请求 | 返回 |
-| --- | --- | --- |
-| `/circle-api/conversations/ensure` | `{source:{appId,kind,target}}` | `{workspaceId,path}`
-| `/circle-api/sessions/create` | `{source,agentPreset?,idempotencyKey?}` | 新会话 `{sessionId,workspaceId,path}` |
-| `/circle-api/sessions/list` | `{limit?,cursor?,workspaceId?}` | `{items,nextCursor}`，每页 1–100 条 |
-| `/circle-api/tasks/read` | `{sessionId,requestId}` | 投递状态、所属 turn、结束原因、助手文本结果 |
-
-任务结果只读取该 requestId 对应 turn 的助手文本；同一 turn 的 steering 请求可能共享结果。被清队列的请求标为 cancelled。审批或用户输入等待不视为完成。列表按创建时间和 ID 排序，游标分页不会因新会话插入而移动偏移量。
-
-## 管理端配置
-
-在根目录 `.env` 配置：
-
-```dotenv
-DSH_PORT=47999
-CIRCLE_DSH_API_TOKEN=与DSH使用的令牌一致
-```
-
-在会话配置中授权 DSH 工具。`CIRCLE_DSH_MCP_TOKEN` 与 `CIRCLE_DSH_API_TOKEN` 使用相同值。收到消息后，管理端自动准备对应来源的工作区。发送时省略 `sessionId` 创建新会话，显式传入同一工作区的 ID 续聊。
-
-异步任务跟踪持久化在 Circle Bot SQLite 的 `dsh_tasks` 表。管理端每两秒检查待处理任务；结束后将状态、结束原因及结果作为独立事件送回原聊天的模型队列，模型通过 QQ 工具发送用户可见消息。投递失败保留并重试，重启后继续跟踪。进程在发送成功与落库之间崩溃时存在重复通知的可能。该机制由管理端消费 API 实现；独立第三方 MCP 客户端需自行调用 status/history，不依赖 MCP 通知扩展。
-
-在仓库根目录运行 `npm test --prefix dsh-circle-bot` 检查鉴权、工作区隔离、会话创建、分页和结果归属。
-
-管理端网页代理通过 `/circle-api/browser/session`（POST，仍需 API 鉴权）获取宿主原生浏览器认证入口，并在后端交换及保管认证 Cookie。浏览器从管理台的官方 DSH 图标打开代理，无需手工输入令牌。
+`path` 使用相对路径。文件读写上限为 1 MiB，写入会创建缺失的父目录。上级路径和符号链接会被拒绝。工作区命名与插件加载顺序见 [运行档案](../cicle-bot-profile/README.md)。
