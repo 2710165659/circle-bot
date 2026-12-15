@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { errorText, request } from '../api/request.js'
 import dshIcon from '../assets/dsh/favicon.svg'
 import NavIcon from '../components/NavIcon.vue'
 import { labels, navigation } from '../router/navigation.js'
 import type { Page } from '../router/navigation.js'
 
-defineProps<{ page: Page; avatar?: string; authenticated?: boolean }>()
+const props = defineProps<{ page: Page; avatar?: string; authenticated?: boolean }>()
+const section = computed(() => navigation.find(entry => entry.pages.some(item => item === props.page))!)
+const main = ref<HTMLElement>()
+watch(() => props.page, () => main.value?.scrollTo(0, 0))
 const drawer = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ logout: []; changePassword: [] }>()
 const openingDsh = ref(false)
@@ -33,7 +36,7 @@ async function openDsh() {
       <a class="skip-link" href="#main-content">跳到主要内容</a>
       <header class="navbar min-h-16 shrink-0 gap-1 sm:gap-3 border-b border-base-300 bg-base-100 px-4 sm:px-7">
         <button type="button" class="btn btn-square btn-ghost btn-sm lg:hidden" aria-label="打开导航" aria-controls="sidebar" :aria-expanded="drawer" @click="drawer = !drawer"><NavIcon name="menu" /></button>
-        <h1 class="shrink-0 font-semibold">{{ page === 'status' ? '运行概览' : labels[page] }}</h1>
+        <h1 class="shrink-0 font-semibold">{{ page === 'status' ? '运行概览' : section.title }}</h1>
         <div id="page-actions" class="ml-auto flex min-w-0 items-center gap-2"></div>
         <div v-if="authenticated" class="flex shrink-0 items-center gap-2">
           <div class="relative">
@@ -56,8 +59,13 @@ async function openDsh() {
           </div>
         </div>
       </header>
-      <main id="main-content" class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7" :class="page === 'messages' ? 'overflow-hidden' : 'overflow-auto'" tabindex="-1">
-        <div class="mx-auto max-w-6xl" :class="{ 'h-full': page === 'messages' }"><slot /></div>
+      <main id="main-content" ref="main" class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7" :class="page === 'messages' ? 'overflow-hidden' : 'overflow-auto'" tabindex="-1">
+        <div class="mx-auto max-w-6xl" :class="{ 'h-full': page === 'messages' }">
+          <nav v-if="section.pages.length > 1" class="section-tabs" :aria-label="section.title">
+            <a v-for="item in section.pages" :key="item" :href="`#${item}`" :aria-current="item === page ? 'page' : undefined">{{ labels[item] }}</a>
+          </nav>
+          <slot />
+        </div>
       </main>
     </div>
     <div class="drawer-side z-20">
@@ -67,10 +75,7 @@ async function openDsh() {
         <nav aria-label="主导航">
           <ul class="menu console-menu w-full gap-1 p-0">
             <li v-for="entry in navigation" :key="entry.icon">
-              <a v-if="'page' in entry" :id="`nav-${entry.page}`" :href="`#${entry.page}`" :class="{ 'menu-active': page === entry.page }" :aria-current="page === entry.page ? 'page' : undefined" @click="drawer = false"><NavIcon :name="entry.icon" />{{ labels[entry.page] }}</a>
-              <details v-else open><summary><NavIcon :name="entry.icon" />{{ entry.title }}</summary>
-                <ul><li v-for="item in entry.pages" :key="item"><a :id="`nav-${item}`" :href="`#${item}`" :class="{ 'menu-active': page === item }" :aria-current="page === item ? 'page' : undefined" @click="drawer = false">{{ labels[item] }}</a></li></ul>
-              </details>
+              <a :id="`nav-${entry.pages[0]}`" :href="`#${entry.pages[0]}`" :class="{ 'menu-active': section === entry }" :aria-current="section === entry ? 'page' : undefined" @click="drawer = false"><NavIcon :name="entry.icon" />{{ entry.title }}</a>
             </li>
           </ul>
         </nav>
