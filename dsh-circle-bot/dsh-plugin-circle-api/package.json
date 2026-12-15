@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./locale/*.json": "./locale/*.json",
     ".": "./index.js"
   },
   "files": [
+    "locale",
     "index.js",
     "auth.js",
     "sessions.js",

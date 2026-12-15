@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./locale/*.json": "./locale/*.json",
     ".": "./index.js",
     "./client": "./client.js"
   },
   "files": [
+    "locale",
     "*.js",
     "cordis.patch.yml",
     "README.md"

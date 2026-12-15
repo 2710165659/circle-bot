@@ -12,7 +12,7 @@ function Initialize-DshProfile {
     New-Item -ItemType Directory -Force -Path $profileTarget | Out-Null
     Copy-Item -Path (Join-Path $packageDirectory "$ProfileName/*") -Destination $profileTarget -Recurse -Force
     $plugins = Get-ChildItem -LiteralPath $packageDirectory -Directory -Filter 'dsh-plugin-*'
-    & npm.cmd install --prefix $profileTarget --offline --no-save --no-package-lock --no-audit --no-fund @($plugins.FullName) *> (Join-Path $runtimeDirectory 'profile.log')
+    & npm.cmd install --prefix $profileTarget --offline --save-prod --no-package-lock --no-audit --no-fund @($plugins.FullName) *> (Join-Path $runtimeDirectory 'profile.log')
     if ($LASTEXITCODE -ne 0) { throw 'Plugin installation failed. Check .local/runtime/profile.log.' }
     return Join-Path $packageDirectory 'node_modules/@deepseek-ai/dsh/lib/bin.js'
 }
