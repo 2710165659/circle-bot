@@ -7,17 +7,23 @@ import { dshConnection } from '../dsh/connection.js'
 export class WorkspaceIntegration {
   constructor(private readonly config: Pick<MCPConfig, 'entries'>) {}
 
-  private async request(scope: ConversationScope, action: 'list' | 'read' | 'write', path: string, signal?: AbortSignal, write?: string) {
+  private async request(scope: ConversationScope, action: 'list' | 'read' | 'write', path: string, signal?: AbortSignal, write?: string, encoding?: 'base64') {
     const connection = dshConnection(this.config.entries)
     if (!connection) throw new Error('DSH workspace service is not configured.')
     const timeout = AbortSignal.timeout(30000)
     const response = await fetch(new URL('/circle-api/workspace/' + action, connection.base), {
       method: 'POST', headers: { ...connection.headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: scope, path, write }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      body: JSON.stringify({ source: scope, path, write, encoding }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     const result = await response.json() as { error?: string; data?: string; content?: string; path?: string }
     if (!response.ok) throw new Error(result.error ?? 'Workspace request failed.')
     return result
+  }
+
+  async writeImage(scope: ConversationScope, path: string, data: Buffer, signal: AbortSignal) {
+    const result = await this.request(scope, 'write', path, signal, data.toString('base64'), 'base64')
+    if (!result.path) throw new Error('Workspace did not return the image path.')
+    return { path: result.path, bytes: data.length }
   }
 
   async call(scope: ConversationScope, name: string, args: unknown, signal: AbortSignal) {

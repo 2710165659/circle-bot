@@ -16,8 +16,8 @@
 | `tasks/read` | `sessionId`、`requestId` | 查询对应轮次的状态与回复 |
 | `workspace/list` | `source`、可选 `path` | 列出目录 |
 | `workspace/read` | `source`、`path` | 读取字节和可用的文本内容 |
-| `workspace/write` | `source`、`path`、`write` | 创建或替换 UTF-8 文本文件 |
+| `workspace/write` | `source`、`path`、`write`、可选 `encoding` | 默认写入最多 1 MB 的 UTF-8 文本，`base64` 写入最多 16 MB 的二进制文件 |
 
 ## 工作区
 
-`path` 使用相对路径。文件读写上限为 1 MiB，写入会创建缺失的父目录。上级路径和符号链接会被拒绝。工作区命名与插件加载顺序见 [运行档案](../cicle-bot-profile/README.md)。
+`path` 使用相对路径。文件读取上限为 16 MiB，最多 1 MiB 的文本文件还会返回 `content`。写入会创建缺失的父目录。上级路径和符号链接会被拒绝。工作区命名与插件加载顺序见 [运行档案](../cicle-bot-profile/README.md)。

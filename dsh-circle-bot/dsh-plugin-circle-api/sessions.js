@@ -91,15 +91,20 @@ export class CircleSessions {
   }
 
   async workspace(input) {
-    const { source, path = '', content, write } = z.strictObject({
+    const { source, path = '', content, write, encoding } = z.strictObject({
       source: sourceSchema, path: z.string().optional(), content: z.boolean().default(false), write: z.string().optional(),
+      encoding: z.enum(['utf8', 'base64']).default('utf8'),
     }).parse(input)
     const binding = await this.ensureWorkspace(source)
     const root = await realpath(binding.path)
     const parts = path.split(/[\\/]/).filter(part => part && part !== '.')
     if (isAbsolute(path) || /^[\\/]/.test(path) || path.includes(':') || parts.includes('..')) throw new Error('Workspace path escapes current conversation.')
     let canonical = root
-    if (write !== undefined && (!parts.length || Buffer.byteLength(write) > 1048576)) throw new Error('Provide a relative file path and up to 1 MB of UTF-8 text.')
+    const bytesToWrite = write === undefined ? undefined : Buffer.from(write, encoding)
+    if (bytesToWrite && !parts.length) throw new Error('Provide a relative file path.')
+    if (bytesToWrite && encoding === 'base64') {
+      if (bytesToWrite.length > 16 * 1024 * 1024 || bytesToWrite.toString('base64') !== write) throw new Error('Provide up to 16 MB of base64-encoded data.')
+    } else if (bytesToWrite && bytesToWrite.length > 1048576) throw new Error('Provide up to 1 MB of UTF-8 text.')
     for (const [index, part] of parts.entries()) {
       canonical = join(canonical, part)
       const last = index === parts.length - 1
@@ -113,20 +118,20 @@ export class CircleSessions {
       if (item?.isSymbolicLink()) throw new Error('Workspace symlinks are not supported.')
       if (!last && !item.isDirectory()) throw new Error('Expected a workspace directory.')
     }
-    if (write !== undefined) {
+    if (bytesToWrite) {
       const temporary = join(canonical, '..', '.' + randomUUID() + '.tmp')
       try {
-        await writeFile(temporary, write, { flag: 'wx', mode: 0o600 })
+        await writeFile(temporary, bytesToWrite, { flag: 'wx', mode: 0o600 })
         await rename(temporary, canonical)
       } finally { await rm(temporary, { force: true }) }
-      return { path: parts.join('/'), bytes: Buffer.byteLength(write) }
+      return { path: parts.join('/'), bytes: bytesToWrite.length }
     }
     const stat = await lstat(canonical)
     if (stat.isSymbolicLink()) throw new Error('Workspace symlinks are not supported.')
     if (content) {
-      if (!stat.isFile() || stat.size > 1048576) throw new Error('Workspace file is missing or exceeds 1 MB.')
+      if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error('Workspace file is missing or exceeds 16 MB.')
       const bytes = await readFile(canonical)
-      const binary = bytes.includes(0)
+      const binary = bytes.includes(0) || bytes.length > 1048576
       return { path: relative(root, canonical).split(sep).join('/'), content: binary ? undefined : bytes.toString('utf8'), data: bytes.toString('base64') }
     }
     if (!stat.isDirectory()) throw new Error('Workspace path is not a directory.')
