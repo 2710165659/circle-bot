@@ -5,6 +5,7 @@ import type { ConversationContact } from '../../../../shared/ConversationContact
 import { defaultPrompts } from '../../../../shared/defaultPrompts.js'
 import ConversationPicker from '../groups/ConversationPicker.vue'
 import MessageTriggerFields from './MessageTriggerFields.vue'
+import McpGroup from '../McpGroup.vue'
 import type { ConfigCatalog, ConfigField } from './configFields.js'
 
 const props = defineProps<{ field: ConfigField; catalog: ConfigCatalog; busy: boolean }>()
@@ -84,14 +85,10 @@ function toggle(contact: ConversationContact) {
       <button class="btn btn-ghost btn-sm text-primary" type="button" :disabled="!filtered.length" @click="toggleAll(filtered)">{{ countSelected(filtered) === filtered.length && filtered.length ? '取消全选' : '全选' }}</button>
     </div>
     <div v-if="groups.length" class="tool-groups">
-      <article v-for="group in groups" :key="group.id" class="mcp-card">
-        <header class="mcp-group-header">
-          <label class="flex cursor-pointer items-center gap-2 text-sm font-semibold wrap-anywhere">
-            <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :checked="group.count === group.tools.length" :indeterminate="group.count > 0 && group.count < group.tools.length" :aria-label="`全选${group.name}`" @change="toggleAll(group.tools)">
-            {{ group.name }}
-          </label>
-          <span class="text-xs text-base-content/65">{{ group.count }} / {{ group.tools.length }}</span>
-        </header>
+      <McpGroup v-for="group in groups" :key="group.id" :name="group.name" :count="`${group.count} / ${group.tools.length}`" :searching="!!query.trim()" class="text-sm">
+        <template #select>
+          <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :checked="group.count === group.tools.length" :indeterminate="group.count > 0 && group.count < group.tools.length" :aria-label="`全选${group.name}`" @change="toggleAll(group.tools)">
+        </template>
         <div class="mcp-group-tools">
           <label v-for="tool in group.tools" :key="tool.id" class="tool-option">
             <input v-model="draft.tools" type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :value="tool.id">
@@ -101,7 +98,7 @@ function toggle(contact: ConversationContact) {
             </span>
           </label>
         </div>
-      </article>
+      </McpGroup>
     </div>
     <div v-else-if="filtered.length" class="option-list">
       <label v-for="item in filtered" :key="item.id">
@@ -125,7 +122,6 @@ function toggle(contact: ConversationContact) {
 
 <style scoped>
 .tool-groups { display: grid; grid-auto-rows: max-content; min-width: 0; gap: .8rem; max-height: min(53dvh, max(10rem, 85dvh - 16rem)); overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; }
-.tool-groups .mcp-group-header { gap: .5rem; padding: 1rem; background: #f6f9ff; }
 .tool-groups .mcp-group-tools { gap: .5rem; padding: .5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tool-option { display: flex; align-items: baseline; gap: .65rem; padding: .6rem; border-radius: var(--radius-field); cursor: pointer; }
 .tool-option input { align-self: flex-start; margin-top: .15rem; }

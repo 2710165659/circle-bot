@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
-import { dshTools } from '../../../shared/dshTools.js'
+import McpGroup from '../components/McpGroup.vue'
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
 import { configId } from '../utils/configId.js'
@@ -31,6 +31,12 @@ onMounted(async () => {
     deepSeek.value = deepseek
   } catch (cause) { error.value = errorText(cause) }
 })
+
+function catalog(entry: McpEntry) {
+  if (entry.id === 'qq') return tools.value
+  if (entry.id === 'deepseek') return deepSeekToolDescriptions
+  return entry.catalog ?? []
+}
 
 function open(entry?: McpEntry, remove = false) {
   draft.value = entry ? { ...entry } : { id: configId(), name: '', url: '', transport: 'stream_http', enabled: true, tools: null }
@@ -97,24 +103,27 @@ async function discover(entry: McpEntry) {
 <template>
   <SettingsPage class="mcp-page pb-20" :error="error" :loading="!entries">
     <div v-if="entries" class="mcp-groups">
-    <article v-for="entry in entries" :key="entry.id" class="mcp-card" :class="{ 'mcp-unconfigured': entry.id === 'deepseek' && !deepSeek.hasApiKey }">
-      <header class="mcp-group-header">
-        <div class="min-w-0">
-          <h2 class="flex flex-wrap items-center gap-2 font-semibold"><span class="inline-flex items-center gap-2 wrap-anywhere">{{ entry.name }} <button v-if="entry.id === 'deepseek'" class="btn btn-square btn-ghost btn-sm" aria-label="DeepSeek 设置" title="设置" @click="openDeepSeekSettings"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"/></svg></button></span> <span class="badge badge-sm badge-soft" :class="entry.enabled ? 'badge-primary' : ''">{{ entry.transport === 'builtin' ? '内置' : entry.transport }}</span><span v-if="!entry.enabled" class="badge badge-sm">已停用</span></h2>
-          <p v-if="entry.url" class="mt-1 wrap-anywhere text-sm text-base-content/70">{{ entry.url }}</p>
+      <McpGroup v-for="entry in entries" :key="entry.id" :name="entry.name" :count="`${catalog(entry).length} 个工具`">
+        <template #actions>
+          <template v-if="entry.id === 'deepseek'">
+            <span v-if="!deepSeek.hasApiKey" class="text-xs text-base-content/60">未配置密钥</span>
+            <button type="button" class="btn btn-sm" :aria-label="`${entry.name}设置`" @click="openDeepSeekSettings">设置</button>
+          </template>
+          <div v-if="entry.transport !== 'builtin'" class="flex flex-wrap gap-2">
+            <button class="btn btn-sm" :disabled="busy" @click="discover(entry)">发现工具</button>
+            <button class="btn btn-sm" :disabled="busy" @click="open(entry)">编辑</button>
+            <button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(entry, true)">删除</button>
+          </div>
+        </template>
+        <p v-if="entry.url" class="px-5 pt-4 wrap-anywhere text-sm text-base-content/70">{{ entry.transport }} · {{ entry.url }}</p>
+        <div v-if="catalog(entry).length" class="mcp-group-tools">
+          <div v-for="tool in catalog(entry)" :key="tool.name" class="mcp-tool">
+            <code class="wrap-anywhere text-sm">{{ tool.name }}</code>
+            <span class="wrap-anywhere text-sm text-base-content/75">{{ tool.description ?? '—' }}</span>
+          </div>
         </div>
-        <span v-if="entry.id === 'deepseek' && !deepSeek.hasApiKey" class="text-xs">未配置 API Key</span>
-        <div v-if="entry.transport !== 'builtin'" class="flex flex-wrap gap-2">
-          <button class="btn btn-sm" :disabled="busy" @click="discover(entry)">发现工具</button>
-          <button class="btn btn-sm" :disabled="busy" @click="open(entry)">编辑</button>
-          <button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(entry, true)">删除</button>
-        </div>
-      </header>
-      <div v-if="entry.id === 'deepseek' || entry.transport === 'builtin' || entry.catalog?.length" class="mcp-group-tools">
-        <div v-for="tool in (entry.id === 'dsh' ? dshTools : entry.id === 'deepseek' ? deepSeekToolDescriptions : entry.id === 'qq' ? tools : entry.catalog)" :key="tool.name" class="mcp-tool"><code class="wrap-anywhere text-sm">{{ tool.name }}</code><span class="text-sm text-base-content/75">{{ tool.description ?? '—' }}</span></div>
-      </div>
-      <p v-else class="p-5 text-sm text-base-content/70">{{ entry.catalog ? '该服务未提供工具。' : '点击「发现工具」查看该服务的工具列表。' }}</p>
-    </article>
+        <p v-else class="p-5 text-sm text-base-content/70">{{ entry.catalog ? '该服务未提供工具。' : '点击「发现工具」查看该服务的工具列表。' }}</p>
+      </McpGroup>
     </div>
     <PageAdd label="添加 MCP" :disabled="!entries || busy" @click="open()" />
   </SettingsPage>
@@ -157,9 +166,6 @@ async function discover(entry: McpEntry) {
 <style scoped>
 .mcp-page :deep(.page-stack) { gap: 16px; }
 .mcp-groups { display: grid; gap: 16px; }
-.mcp-card.mcp-unconfigured { background: var(--color-base-200); color: color-mix(in srgb, var(--color-base-content) 65%, transparent); filter: grayscale(1); }
-.mcp-unconfigured .mcp-tool span { color: inherit; }
-.mcp-unconfigured button { color: var(--color-base-content); }
 .mcp-tool { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 0; }
 .mcp-tool code { font-weight: 600; }
 .mcp-tool span { line-height: 1.65; }
