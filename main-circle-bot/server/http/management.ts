@@ -1,4 +1,5 @@
 import { managementQueries } from './managementQueries.js'
+import { managementOrigin } from './publicOrigin.js'
 import { configurationRoutes } from './configurationRoutes.js'
 import type { DshWebProxy } from './DshWebProxy.js'
 import { createServer } from 'node:http'
@@ -47,9 +48,9 @@ export function createManagementServer(services: ManagementServices) {
     const url = new URL(request.url ?? '/', 'http://localhost')
     if (request.method === 'POST' && url.pathname === '/qq/events' && bot.webhookEnabled()) return bot.handleWebhook(request, response)
 
-    const host = request.headers.host
-    if (!host || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) || request.headers['sec-fetch-site'] === 'cross-site') {
-      return json(response, 403, { error: '管理页仅供本地访问' })
+    const origin = managementOrigin(request.headers.host)
+    if (!origin || request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== origin)) {
+      return json(response, 403, { error: '请通过配置的管理台地址访问。' })
     }
     const asset = assets.get(url.pathname)
     if (request.method === 'GET' && asset) {
@@ -82,13 +83,11 @@ export function createManagementServer(services: ManagementServices) {
     if (!session) return json(response, 401, { error: '请先登录。' })
     if (session?.mustChange && url.pathname.startsWith('/api/') && !['/api/auth', '/api/password', '/api/logout'].includes(url.pathname)) return json(response, 403, { error: '请先修改初始密码。' })
     if (request.method === 'POST' && url.pathname === '/api/dsh/launch') {
-      try { return json(response, 200, { url: dshWeb.launch(token!, new URL(`http://${host}`).hostname) }) }
+      try { return json(response, 200, { url: dshWeb.launch(token!, new URL(origin).hostname) }) }
       catch (error) { return json(response, 503, { error: error instanceof Error ? error.message : 'DSH 网页暂时不可用。' }) }
     }
     if (request.method === 'GET') return managementQueries(response, url, services)
     if (request.method === 'POST') {
-      const origin = header(request, 'origin')
-      if (origin && origin !== `http://${request.headers.host}`) return json(response, 403, { error: '请通过管理页操作。' })
       if ((url.pathname.startsWith('/api/ai') || url.pathname.startsWith('/api/mcp') || url.pathname.startsWith('/api/skills') || url.pathname.startsWith('/api/bot-config')) && !header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交配置。' })
       return configurationRoutes(request, response, url, services, serialize)
     }

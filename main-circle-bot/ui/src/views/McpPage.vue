@@ -3,6 +3,7 @@ import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
 import { dshTools } from '../../../shared/dshTools.js'
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
+import { configId } from '../utils/configId.js'
 import { builtInTools, deepSeekSettings, discoverMcp, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
 import PageAdd from '../components/PageAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
@@ -32,7 +33,7 @@ onMounted(async () => {
 })
 
 function open(entry?: McpEntry, remove = false) {
-  draft.value = entry ? { ...entry } : { id: crypto.randomUUID(), name: '', url: '', transport: 'stream_http', enabled: true, tools: null }
+  draft.value = entry ? { ...entry } : { id: configId(), name: '', url: '', transport: 'stream_http', enabled: true, tools: null }
   deleting.value = remove
   headers.value = ''
   clearHeaders.value = false

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { listenHost, publicOrigin } from './publicOrigin.js'
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import { request as httpsRequest } from 'node:https'
@@ -31,7 +32,7 @@ export class DshWebProxy {
   async listen(port: number) {
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject)
-      this.server.listen(port, '127.0.0.1', () => { this.server.off('error', reject); resolve() })
+      this.server.listen(port, listenHost, () => { this.server.off('error', reject); resolve() })
     })
   }
 
@@ -39,19 +40,28 @@ export class DshWebProxy {
     const session = this.auth.authenticate(token)
     if (!session || session.mustChange) throw new Error('请先登录管理台并完成密码设置。')
     if (!dshConnection(this.config.entries)) throw new Error('请先配置 DSH 地址与 API 令牌。')
-    if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error('请通过本地管理台打开 DSH。')
-    const address = this.server.address()
-    if (!address || typeof address === 'string') throw new Error('DSH 网页代理尚未启动。')
+    const origin = this.origin(hostname)
+    if (!origin) throw new Error('请通过配置的管理台地址打开 DSH。')
     const ticket = randomBytes(32).toString('base64url')
     this.tickets.set(ticket, { token, expires: Date.now() + 30000 })
-    return `http://${hostname}:${address.port}${launchPath}?ticket=${ticket}`
+    return `${origin}${launchPath}?ticket=${ticket}`
   }
 
-  private local(req: IncomingMessage) {
+  private origin(hostname: string) {
+    const address = this.server.address()
+    if (!address || typeof address === 'string') return
+    const url = publicOrigin?.hostname === hostname ? new URL(publicOrigin) :
+      ['127.0.0.1', 'localhost'].includes(hostname) ? new URL(`http://${hostname}`) : undefined
+    if (!url) return
+    url.port = String(address.port)
+    return url.origin
+  }
+
+  private validHost(req: IncomingMessage) {
     try {
-      const url = new URL(`http://${req.headers.host}`)
-      const address = this.server.address()
-      return ['127.0.0.1', 'localhost'].includes(url.hostname) && address && typeof address !== 'string' && Number(url.port) === address.port
+      const host = req.headers.host
+      const origin = this.origin(new URL(`http://${host}`).hostname)
+      return !!origin && new URL(origin).host === host && (!req.headers.origin || req.headers.origin === origin)
     } catch { return false }
   }
 
@@ -61,10 +71,6 @@ export class DshWebProxy {
     if (!saved || saved.expires <= Date.now()) return false
     const session = this.auth.authenticate(saved.token)
     return !!session && !session.mustChange
-  }
-
-  private sameOrigin(req: IncomingMessage) {
-    return !req.headers.origin || req.headers.origin === `http://${req.headers.host}`
   }
 
   private fail(res: ServerResponse, status: number, message: string) {
@@ -120,7 +126,7 @@ export class DshWebProxy {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse) {
-    if (!this.local(req)) return this.fail(res, 403, '无效的代理访问地址。')
+    if (!this.validHost(req)) return this.fail(res, 403, '无效的代理访问地址。')
     const url = new URL(req.url ?? '/', 'http://proxy.invalid')
     if (url.pathname === launchPath) {
       const ticket = url.searchParams.get('ticket') ?? ''
@@ -130,12 +136,13 @@ export class DshWebProxy {
       if (req.method !== 'GET' || !saved || !session || session.mustChange) return this.fail(res, 401, '访问链接已失效，请从 Circle Bot 管理台重新打开 DSH。')
       const key = randomBytes(32).toString('base64url')
       this.sessions.set(key, { token: saved.token, expires: Date.now() + 8 * 3600000 })
-      res.writeHead(303, { Location: '/', 'Set-Cookie': `${cookieName}=${key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
+      const secure = publicOrigin?.protocol === 'https:' && new URL(`http://${req.headers.host}`).hostname === publicOrigin.hostname
+      res.writeHead(303, { Location: '/', 'Set-Cookie': `${cookieName}=${key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure ? '; Secure' : ''}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
       res.end()
       return
     }
     if (!this.authorized(req)) return this.fail(res, 401, '请从 Circle Bot 管理台右上角打开 DSH。')
-    if (!this.sameOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') return this.fail(res, 403, '请求来源不被允许。')
+    if (req.headers['sec-fetch-site'] === 'cross-site') return this.fail(res, 403, '请求来源不被允许。')
     try {
       await this.admitBrowser()
       const { target, headers } = this.target(req)
@@ -160,7 +167,7 @@ export class DshWebProxy {
   }
 
   private async upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
-    if (!this.local(req) || !this.authorized(req) || !this.sameOrigin(req)) {
+    if (!this.validHost(req) || !this.authorized(req)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
       return
     }

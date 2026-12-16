@@ -38,6 +38,12 @@ function Import-ProjectEnvironment {
         $portValue = 0
         if (-not [int]::TryParse($values[$portName], [ref]$portValue) -or $portValue -lt 1 -or $portValue -gt 65535) { throw "Invalid $portName in root .env." }
     }
+    $proxyPort = 48000
+    if ($values.ContainsKey('CIRCLE_DSH_WEB_PORT') -and (-not [int]::TryParse($values.CIRCLE_DSH_WEB_PORT, [ref]$proxyPort) -or $proxyPort -lt 0 -or $proxyPort -gt 65535)) {
+        throw 'Invalid CIRCLE_DSH_WEB_PORT in root .env.'
+    }
+    if ($proxyPort -eq 0 -and $env:CIRCLE_PUBLIC_ORIGIN) { throw 'Set a fixed CIRCLE_DSH_WEB_PORT for server access.' }
+    $env:CIRCLE_DSH_WEB_PORT = "$proxyPort"
     $env:CIRCLE_DSH_URL = "http://127.0.0.1:$($values.DSH_PORT)"
     $env:DSH_HOME = [IO.Path]::GetFullPath($values.DSH_HOME, $repositoryRoot)
     $env:CIRCLE_DATA_DIR = [IO.Path]::GetFullPath($(if ($values.CIRCLE_DATA_DIR) { $values.CIRCLE_DATA_DIR } else { './data' }), $repositoryRoot)

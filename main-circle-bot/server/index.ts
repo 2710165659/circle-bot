@@ -1,6 +1,7 @@
 import { ModelContextStore } from './storage/ModelContextStore.js'
 import './config/paths.js'
 import { DshWebProxy } from './http/DshWebProxy.js'
+import { listenHost, publicOrigin } from './http/publicOrigin.js'
 import { DshIntegration } from './mcps/dsh/DshIntegration.js'
 import type { EventMode } from '../shared/ManagementStatus.js'
 import { AIConfig } from './custom-agent/AIConfig.js'
@@ -47,12 +48,12 @@ const directory = new ConversationDirectory(store.db)
 const dsh = new DshIntegration(store.db, mcpConfig)
 const bot = createBot({ dsh, accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, skillLibrary, store, updates, mode: mode as EventMode })
 const dshWeb = new DshWebProxy(auth, mcpConfig)
-const dshWebPort = Number(process.env.CIRCLE_DSH_WEB_PORT ?? 0)
-if (!Number.isInteger(dshWebPort) || dshWebPort < 0 || dshWebPort > 65535) throw new Error('Invalid CIRCLE_DSH_WEB_PORT')
+const dshWebPort = Number(process.env.CIRCLE_DSH_WEB_PORT ?? 48000)
+if (!Number.isInteger(dshWebPort) || dshWebPort < 0 || dshWebPort > 65535 || (!dshWebPort && publicOrigin)) throw new Error('Invalid CIRCLE_DSH_WEB_PORT')
 await dshWeb.listen(dshWebPort)
 const server = createManagementServer({ dshWeb, assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
 
-server.listen(port, '127.0.0.1', () => {
+server.listen(port, process.argv.includes('--dev') ? '127.0.0.1' : listenHost, () => {
   bot.startEvents()
   console.log(`Circle Bot 管理台 http://127.0.0.1:${port}`)
 })

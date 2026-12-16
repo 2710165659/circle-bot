@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws'
+import { managementOrigin } from './publicOrigin.js'
 import type { WebSocket } from 'ws'
 import type { Server } from 'node:http'
 import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
@@ -31,14 +32,9 @@ export class LiveUpdates {
 
   attach(server: Server) {
     server.on('upgrade', (request, socket, head) => {
-      const host = request.headers.host
-      const origin = request.headers.origin
-      if (!host || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) return socket.destroy()
-      if (origin) {
-        try { if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(new URL(origin).host)) return socket.destroy() }
-        catch { return socket.destroy() }
-      }
-      const url = new URL(request.url ?? '/', `http://${host}`)
+      const origin = managementOrigin(request.headers.host)
+      if (!origin || (request.headers.origin && request.headers.origin !== origin)) return socket.destroy()
+      const url = new URL(request.url ?? '/', origin)
       const kind = url.searchParams.get('kind')
       const target = url.searchParams.get('target')
       const channel = url.searchParams.get('channel')

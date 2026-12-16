@@ -2,6 +2,7 @@ import type { BotEntry } from '../../../../server/custom-agent/BotConfig.js'
 import type { ConversationContact } from '../../../../shared/ConversationContact.js'
 import { defaultMessageTrigger, messageTriggerOptions } from '../../../../shared/MessageTrigger.js'
 import type { Tool, Skill } from '../../types/settings.js'
+import { configId } from '../../utils/configId.js'
 
 export interface ConfigCatalog {
   entries: BotEntry[]
@@ -19,7 +20,7 @@ export type ConfigField = keyof typeof fieldNames
 
 export function newConfig(catalog: ConfigCatalog): BotEntry {
   return {
-    id: crypto.randomUUID(), name: '', enabled: false, builtin: false, kind: 'custom',
+    id: configId(), name: '', enabled: false, builtin: false, kind: 'custom',
     groups: [], people: [], prompt: '', modelId: catalog.models[0]?.id ?? null,
     tools: catalog.tools.filter(tool => /^mcp:(qq|memory|tasks)\//.test(tool.id)).map(tool => tool.id),
     skills: [], commands: [], trigger: defaultMessageTrigger(),

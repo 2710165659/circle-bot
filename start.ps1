@@ -14,7 +14,10 @@ try {
     if ($dshUrl.Host -notin @('127.0.0.1', 'localhost') -or $dshUrl.Scheme -ne 'http') { throw 'CIRCLE_DSH_URL must use local HTTP for the managed DSH service.' }
     $backendPort = if ($env:CIRCLE_UI_PORT) { [int]$env:CIRCLE_UI_PORT } else { 3000 }
     $frontendPort = if ($env:CIRCLE_WEB_PORT) { [int]$env:CIRCLE_WEB_PORT } else { 5173 }
-    foreach ($port in @($dshUrl.Port, $backendPort, $frontendPort)) {
+    $ports = @($dshUrl.Port, $backendPort, $frontendPort)
+    if ([int]$env:CIRCLE_DSH_WEB_PORT) { $ports += [int]$env:CIRCLE_DSH_WEB_PORT }
+    if (($ports | Sort-Object -Unique).Count -ne $ports.Count) { throw 'Configure distinct DSH, DSH proxy, backend and frontend ports.' }
+    foreach ($port in $ports) {
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw "Port $port is occupied by a process outside this launcher's state. Stop that instance first." }
     }
     $dshLaunchDirectory = Join-Path ([IO.Path]::GetTempPath()) ('circle-bot-dsh-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($PSScriptRoot))).Substring(0, 12))
