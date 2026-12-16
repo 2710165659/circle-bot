@@ -8,8 +8,9 @@ export const mcpSettings = () => request<{ entries: McpEntry[] }>('/api/mcp')
 export const saveMcpSettings = (entries: (McpEntry & { headers?: Record<string, string> })[]) => request<{ entries: McpEntry[] }>('/api/mcp', { entries })
 export const builtInTools = () => request<{ tools: Tool[] }>('/api/mcp/tools')
 export const discoverMcp = (id: string) => request<{ entries: McpEntry[] }>('/api/mcp/discover', { id })
-export const deepSeekSettings = () => request<{ baseUrl: string; hasApiKey: boolean }>('/api/mcp/deepseek')
-export const saveDeepSeekSettings = (baseUrl: string, apiKey: string, clear = false) => request<{ baseUrl: string; hasApiKey: boolean }>('/api/mcp/deepseek', { baseUrl, apiKey, clear })
+type DeepSeekSettings = { baseUrl: string; hasApiKey: boolean; useFetchApi: boolean }
+export const deepSeekSettings = () => request<DeepSeekSettings>('/api/mcp/deepseek')
+export const saveDeepSeekSettings = (baseUrl: string, apiKey: string, useFetchApi: boolean, clear = false) => request<DeepSeekSettings>('/api/mcp/deepseek', { baseUrl, apiKey, useFetchApi, clear })
 export const listSkills = () => request<{ skills: Skill[] }>('/api/skills')
 export const saveSkill = (input: { id?: string; name: string; filename?: string; content?: string }) => request<Skill>('/api/skills', input)
 export async function downloadSkill(skill: Skill) {

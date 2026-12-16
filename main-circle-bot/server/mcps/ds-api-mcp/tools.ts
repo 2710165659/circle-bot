@@ -27,13 +27,14 @@ export type DeepSeekToolName = typeof deepSeekTools[number]['name']
 export async function callDeepSeek(name: string, args: Record<string, unknown>, config: { baseUrl: string; apiKey: string }, signal: AbortSignal) {
   const tool = deepSeekTools.find(item => item.name === name)
   if (!tool) throw new Error('Unknown DeepSeek tool.')
+  const endpoint = config.baseUrl.replace(/\/+$/, '').replace(/\/v1(?:\/tools)?$/, '') + '/v1' + tool.endpoint
   if (name === 'deepseek_ocr') {
     const body = ocrSchema.parse(args)
     const input = await ocrFile(body.file, signal)
     const form = new FormData()
     form.set('purpose', body.purpose)
     form.set('file', new Blob([input.data], { type: input.mimeType }), input.filename)
-    const response = await fetch(`${config.baseUrl.replace(/\/$/, '')}/v1${tool.endpoint}`, {
+    const response = await fetch(endpoint, {
       method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}` }, body: form,
       signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
     })
@@ -42,7 +43,7 @@ export async function callDeepSeek(name: string, args: Record<string, unknown>, 
     return result
   }
   const body = tool.schema.parse(args)
-  const response = await fetch(`${config.baseUrl.replace(/\/$/, '')}/v1${tool.endpoint}`, {
+  const response = await fetch(endpoint, {
     method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
   })

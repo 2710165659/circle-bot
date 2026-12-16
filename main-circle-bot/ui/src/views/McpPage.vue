@@ -19,8 +19,8 @@ const draft = ref<McpEntry>()
 const deleting = ref(false)
 const headers = ref('')
 const clearHeaders = ref(false)
-const deepSeek = ref({ baseUrl: 'https://api.deepseek.com', hasApiKey: false })
-const deepSeekDraft = ref({ baseUrl: 'https://api.deepseek.com', apiKey: '' })
+const deepSeek = ref({ baseUrl: 'https://api.deepseek.com', hasApiKey: false, useFetchApi: false })
+const deepSeekDraft = ref({ baseUrl: 'https://api.deepseek.com', apiKey: '', useFetchApi: false })
 const deepSeekDialog = ref<HTMLDialogElement>()
 
 onMounted(async () => {
@@ -42,7 +42,7 @@ function open(entry?: McpEntry, remove = false) {
 }
 
 function openDeepSeekSettings() {
-  deepSeekDraft.value = { baseUrl: deepSeek.value.baseUrl, apiKey: '' }
+  deepSeekDraft.value = { baseUrl: deepSeek.value.baseUrl, apiKey: '', useFetchApi: deepSeek.value.useFetchApi }
   localError.value = ''
   deepSeekDialog.value?.showModal()
 }
@@ -52,7 +52,7 @@ async function submitDeepSeekSettings(clear = false) {
   busy.value = true
   localError.value = ''
   try {
-    deepSeek.value = await saveDeepSeekSettings(clear ? deepSeek.value.baseUrl : deepSeekDraft.value.baseUrl.trim(), deepSeekDraft.value.apiKey, clear)
+    deepSeek.value = await saveDeepSeekSettings(clear ? deepSeek.value.baseUrl : deepSeekDraft.value.baseUrl.trim(), deepSeekDraft.value.apiKey, deepSeekDraft.value.useFetchApi, clear)
     deepSeekDialog.value?.close()
   } catch (cause) { localError.value = errorText(cause) }
   finally { busy.value = false }
@@ -133,12 +133,16 @@ async function discover(entry: McpEntry) {
       <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn" :class="deleting ? 'btn-error' : 'btn-primary'" :disabled="busy">{{ deleting ? '删除' : '保存' }}</button></div>
     </form>
   </dialog>
-  <dialog ref="deepSeekDialog" class="modal" aria-labelledby="deepseek-dialog-title" @cancel="busy && $event.preventDefault()">
+  <dialog ref="deepSeekDialog" class="modal" aria-labelledby="deepseek-dialog-title" @close="deepSeekDraft.apiKey = ''" @cancel="busy && $event.preventDefault()">
     <form class="modal-box" @submit.prevent="submitDeepSeekSettings()">
       <h2 id="deepseek-dialog-title" class="text-lg font-semibold">DeepSeek API 设置</h2>
       <fieldset class="grid gap-4 pt-4" :disabled="busy">
         <label class="field-label">Base URL<input v-model.trim="deepSeekDraft.baseUrl" class="input w-full" type="url" required placeholder="https://api.deepseek.com"></label>
         <label class="field-label">API Key<input v-model="deepSeekDraft.apiKey" class="input w-full" type="password" :placeholder="deepSeek.hasApiKey ? '已保存，留空则保留现有密钥' : 'DeepSeek API Key'" autocomplete="new-password"></label>
+        <label class="field-label">DSH 网页读取<select v-model="deepSeekDraft.useFetchApi" class="select w-full">
+          <option :value="false">HTTP 直接读取</option><option :value="true">DeepSeek Fetch API</option>
+        </select></label>
+        <p class="text-xs text-base-content/65">DSH 网页搜索使用上方密钥。网页读取可单独选择服务。</p>
       </fieldset>
       <p v-if="localError" class="mt-3 text-error" role="alert">{{ localError }}</p>
       <div class="modal-action flex-wrap">

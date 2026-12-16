@@ -96,7 +96,7 @@ export async function configurationRoutes(request: IncomingMessage, response: Se
     try {
       const body = JSON.parse((await rawBody(request)).toString('utf8'))
       await mcpConfig.saveDeepSeek(body)
-      return json(response, 200, await mcpConfig.publicDeepSeekSettings())
+      return json(response, 200, mcpConfig.publicDeepSeekSettings())
     } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : 'DeepSeek 设置保存失败。' }) }
   })
   if (url.pathname === '/api/mcp' || url.pathname === '/api/mcp/discover') return serialize(async () => {

@@ -101,8 +101,8 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
   async function runReply(bridge: QQBridge, model: AISettings, selected: BotEntry, ready: Promise<DshWorkspace | undefined>, history: ChatEntry[], count: number, run: ConversationRun) {
     const { scope, messageRef, signal } = bridge.permission
     const trajectory = new AgentTrajectory(store.trajectory, messageRef, contextReferences(history), () => updates.publish(scope, 'trajectory'))
-    const [prompt, deepSeek] = await Promise.all([workspacePrompt(ready, skillLibrary, selected), mcpConfig.deepSeekSettings()])
-    const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, deepSeek, dsh)
+    const prompt = await workspacePrompt(ready, skillLibrary, selected)
+    const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, mcpConfig.deepSeekSettings(), dsh)
     try {
       const memory = JSON.stringify({
         event: 'global_memory',

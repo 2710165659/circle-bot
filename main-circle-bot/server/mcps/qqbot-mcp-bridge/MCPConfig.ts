@@ -9,6 +9,10 @@ import { writeConfig } from '../../custom-agent/writeConfig.js'
 import { workspaceTools } from '../../../shared/workspaceTools.js'
 import { deepSeekTools } from '../ds-api-mcp/tools.js'
 
+interface Providers {
+  deepSeek?: { baseUrl: string; apiKey: string; useFetchApi?: boolean }
+}
+
 const entrySchema = z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), name: z.string().trim().min(1).max(100),
   transport: z.enum(['builtin', 'stream_http', 'sse']), enabled: z.boolean(),
@@ -54,8 +58,13 @@ function builtins(): MCPEntry[] {
 }
 
 export class MCPConfig {
-  readonly file = resolve(dataDirectory, 'config', 'mcp.json')
+  readonly file: string
   entries: MCPEntry[] = builtins()
+  private providers: Providers = {}
+
+  constructor(directory = dataDirectory) {
+    this.file = resolve(directory, 'config', 'mcp.json')
+  }
 
   async load() {
     let saved
@@ -65,6 +74,7 @@ export class MCPConfig {
       return
     }
     this.entries = this.parse(saved).entries
+    this.providers = { deepSeek: saved.deepSeek }
   }
 
   parse(value: unknown): MCPSettings {
@@ -102,32 +112,29 @@ export class MCPConfig {
     await this.write(entries)
   }
 
-  async write(entries = this.entries, deepSeekSettings?: { baseUrl: string; apiKey: string }) {
-    let existing = deepSeekSettings
-    if (existing === undefined) {
-      try { existing = JSON.parse(await readFile(this.file, 'utf8')).deepSeek } catch {}
-    }
-    await writeConfig(this.file, JSON.stringify({ version: 6, entries, ...(existing ? { deepSeek: existing } : {}) }, null, 2))
+  private async write(entries: MCPEntry[], providers = this.providers) {
+    await writeConfig(this.file, JSON.stringify({ version: 6, entries, ...providers }, null, 2))
     this.entries = entries
+    this.providers = providers
   }
 
-  async saveDeepSeek(value: { baseUrl: string; apiKey?: string; clear?: boolean }) {
+  async saveDeepSeek(value: { baseUrl: string; apiKey?: string; clear?: boolean; useFetchApi?: boolean }) {
     const url = new URL(value.baseUrl)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('请填写有效的 Base URL。')
     const baseUrl = url.href.replace(/\/$/, '')
-    if (value.clear === true) return this.write(this.entries, { baseUrl, apiKey: '' })
-    const current = await this.deepSeekSettings()
-    const apiKey = value.apiKey?.trim() || (current?.baseUrl === baseUrl ? current.apiKey : '')
-    if (!apiKey) throw new Error('请填写 DeepSeek API Key。')
-    await this.write(this.entries, { baseUrl, apiKey })
+    const current = this.providers.deepSeek
+    const apiKey = value.clear === true ? '' : value.apiKey?.trim() || (current?.baseUrl === baseUrl ? current.apiKey : '')
+    if (!apiKey && value.clear !== true) throw new Error('请填写 DeepSeek API Key。')
+    const deepSeek = { baseUrl, apiKey, useFetchApi: value.useFetchApi === true }
+    await this.write(this.entries, { ...this.providers, deepSeek })
   }
 
-  async deepSeekSettings() {
-    try { return JSON.parse(await readFile(this.file, 'utf8')).deepSeek as { baseUrl: string; apiKey: string } | undefined } catch { return undefined }
+  deepSeekSettings() {
+    return this.providers.deepSeek
   }
 
-  async publicDeepSeekSettings() {
-    const settings = await this.deepSeekSettings()
-    return { baseUrl: settings?.baseUrl ?? 'https://api.deepseek.com', hasApiKey: !!settings?.apiKey }
+  publicDeepSeekSettings() {
+    const settings = this.providers.deepSeek
+    return { baseUrl: settings?.baseUrl ?? 'https://api.deepseek.com', hasApiKey: !!settings?.apiKey, useFetchApi: !!settings?.useFetchApi }
   }
 }

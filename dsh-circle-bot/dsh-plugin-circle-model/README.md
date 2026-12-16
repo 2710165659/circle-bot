@@ -10,7 +10,7 @@
 | `CIRCLE_DATA_DIR` 下的 `config/mcp.json` | DeepSeek 搜索与抓取的地址和独立密钥 |
 | `DSH_HOME` 下的 `circle-bot/models.json` | 默认模型及工作区分配 |
 
-插件每三秒检查配置，任务进入 DSH 时也会同步。供应商配置使用凭据引用，密钥由 DSH 凭据服务管理。删除模型会移除对应的受管供应商与凭据。保存 DeepSeek 工具密钥后，搜索和抓取使用 DeepSeek API。移除密钥后，抓取恢复为直接 HTTP 请求。
+插件每三秒检查配置，任务进入 DSH 时也会同步。供应商配置使用凭据引用，密钥由 DSH 凭据服务管理。删除模型会移除对应的受管供应商与凭据。保存 DeepSeek 工具密钥后，DSH 搜索使用 DeepSeek Search API。网页读取默认使用 HTTP，可在「AI 配置 → MCP → DeepSeek 设置」选择 DeepSeek Fetch API。移除密钥后，搜索恢复 DSH 默认选择，网页读取恢复 HTTP。
 
 ## 模型选择
 

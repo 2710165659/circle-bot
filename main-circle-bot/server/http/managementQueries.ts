@@ -59,10 +59,10 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
     return json(response, 200, { appId, contacts: appId ? directory.list(appId) : [] })
   }
   if (url.pathname === '/api/mcp') return json(response, 200, mcpConfig.publicSettings())
-  if (url.pathname === '/api/mcp/deepseek') return json(response, 200, await mcpConfig.publicDeepSeekSettings())
+  if (url.pathname === '/api/mcp/deepseek') return json(response, 200, mcpConfig.publicDeepSeekSettings())
   if (url.pathname === '/api/ai') return json(response, 200, { entries: aiConfig.publicSettings(), error: groupAgent.error })
   if (url.pathname === '/api/bot-config') {
-    const deepSeek = (await mcpConfig.deepSeekSettings())?.apiKey ? deepSeekTools : []
+    const deepSeek = mcpConfig.deepSeekSettings()?.apiKey ? deepSeekTools : []
     const tools = mcpConfig.entries.flatMap(entry => {
       const catalog = entry.id === 'qq' ? qqTools : entry.id === 'deepseek' ? deepSeek : entry.catalog ?? []
       return catalog.map(({ name, description }) => ({
