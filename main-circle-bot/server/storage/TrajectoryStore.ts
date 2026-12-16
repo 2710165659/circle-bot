@@ -9,11 +9,28 @@ export class TrajectoryStore {
       CREATE TABLE IF NOT EXISTS trajectory_events (
         id INTEGER PRIMARY KEY, message_ref TEXT NOT NULL REFERENCES messages(ref),
         kind TEXT NOT NULL, timestamp TEXT NOT NULL, step INTEGER,
-        preview TEXT NOT NULL, status TEXT, duration_ms REAL, detail TEXT NOT NULL
+        preview TEXT NOT NULL, status TEXT, duration_ms REAL, detail TEXT NOT NULL, usage TEXT
       );
       CREATE INDEX IF NOT EXISTS trajectory_message ON trajectory_events(message_ref,id);
       CREATE INDEX IF NOT EXISTS trajectory_prompt ON trajectory_events(message_ref,id) WHERE kind='prompt';
     `)
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('trajectory_events') WHERE name='usage'").get()) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.exec(`
+          ALTER TABLE trajectory_events ADD COLUMN usage TEXT;
+          UPDATE trajectory_events SET usage = (
+            SELECT json_extract(value, '$.text') FROM json_each(detail, '$.sections')
+            WHERE json_extract(value, '$.label') = 'Token 用量' LIMIT 1
+          ) WHERE kind='request' AND timestamp >= strftime('%Y-%m-%d', 'now', '-7 days');
+          COMMIT;
+        `)
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS trajectory_usage ON trajectory_events(timestamp, message_ref, usage) WHERE usage IS NOT NULL')
   }
 
   append(ref: string, event: Omit<TrajectoryEvent, 'id' | 'timestamp'>, detail: TrajectoryDetail) {
@@ -24,8 +41,9 @@ export class TrajectoryStore {
   }
 
   complete(id: number, durationMs: number, status: TrajectoryEvent['status'], detail: TrajectoryDetail) {
-    this.db.prepare('UPDATE trajectory_events SET duration_ms=?, status=?, detail=? WHERE id=?')
-      .run(durationMs, status ?? null, JSON.stringify(detail), id)
+    const usage = detail.sections.find(section => section.label === 'Token 用量')?.text
+    this.db.prepare('UPDATE trajectory_events SET duration_ms=?, status=?, detail=?, usage=? WHERE id=?')
+      .run(durationMs, status ?? null, JSON.stringify(detail), usage ?? null, id)
   }
 
   previousPrompt(refs: readonly string[]) {

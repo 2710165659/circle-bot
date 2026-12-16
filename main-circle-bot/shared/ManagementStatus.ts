@@ -13,7 +13,18 @@ export interface ActivityDay {
 
 export interface ManagementOverview extends ManagementStatus {
   activity: ActivityDay[]
+  tokens: TokenDay[]
   resources: { models: number; services: number; skills: number; enabled: number; total: number }
+}
+
+export interface TokenDay {
+  date: string
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  total: number
+  requests: number
 }
 
 export interface ManagementStatus {

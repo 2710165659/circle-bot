@@ -1,5 +1,5 @@
 import { json } from './http.js'
-import { messageActivity } from '../storage/messageActivity.js'
+import { messageActivity, tokenActivity } from '../storage/messageActivity.js'
 import { imageUrl } from '../../shared/imageUrl.js'
 import { contextReferences, trajectoryContext } from '../custom-agent/trajectoryContext.js'
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
@@ -29,9 +29,11 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
   if (url.pathname === '/api/bots') return json(response, 200, { bots: botConfig.list() })
   if (url.pathname === '/api/status') {
     const status = await bot.getStatus(url.searchParams.get('refresh') === '1')
+    const now = Date.now()
     return json(response, 200, {
       ...status,
-      activity: messageActivity(store.db, status.appId),
+      activity: messageActivity(store.db, status.appId, now),
+      tokens: tokenActivity(store.db, status.appId, now),
       resources: {
         models: aiConfig.entries.length,
         services: mcpConfig.entries.filter(entry => entry.enabled).length,
