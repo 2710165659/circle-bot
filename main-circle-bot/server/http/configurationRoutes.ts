@@ -1,4 +1,5 @@
 import { fetchModels } from '../custom-agent/fetchModels.js'
+import { generateImage, parseImageSettings } from '../mcps/image/tools.js'
 import { z } from 'zod'
 import { maxMemories, maxMemoryLength } from '../../shared/conversationData.js'
 import { generateReply } from '../custom-agent/generateReply.js'
@@ -91,6 +92,24 @@ export async function configurationRoutes(request: IncomingMessage, response: Se
       if (!appId || !directory.setRemark(appId, kind, id, remark.trim())) return json(response, 404, { error: '当前机器人找不到该会话。' })
       return json(response, 200, { contacts: directory.list(appId) })
     } catch { return json(response, 400, { error: '会话备注保存失败。' }) }
+  })
+  if (url.pathname === '/api/mcp/image/test') {
+    const controller = new AbortController()
+    response.once('close', () => controller.abort())
+    try {
+      const { settings, prompt } = JSON.parse((await rawBody(request)).toString('utf8'))
+      const input = z.string().trim().min(1).max(32000).safeParse(prompt)
+      if (!input.success) return json(response, 400, { error: '请填写测试提示词。' })
+      const config = parseImageSettings(settings, mcpConfig.imageSettings())
+      const image = await generateImage(config, input.data, controller.signal)
+      return json(response, 200, { preview: `data:${image.type};base64,${image.data.toString('base64')}` })
+    } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : '测试生图失败。' }) }
+  }
+  if (url.pathname === '/api/mcp/image') return serialize(async () => {
+    try {
+      await mcpConfig.saveImage(JSON.parse((await rawBody(request)).toString('utf8')))
+      return json(response, 200, mcpConfig.publicImageSettings())
+    } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : '生图设置保存失败。' }) }
   })
   if (url.pathname === '/api/mcp/deepseek') return serialize(async () => {
     try {

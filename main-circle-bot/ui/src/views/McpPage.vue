@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
+import { defaultImageSettings } from '../../../shared/imageGeneration.js'
 import McpGroup from '../components/McpGroup.vue'
+import ImageSettingsDialog from '../components/ImageSettingsDialog.vue'
 import { onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
 import { configId } from '../utils/configId.js'
-import { builtInTools, deepSeekSettings, discoverMcp, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
+import { builtInTools, deepSeekSettings, discoverMcp, imageSettings, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
 import PageAdd from '../components/PageAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import type { McpEntry, Tool } from '../types/settings.js'
@@ -19,16 +21,19 @@ const draft = ref<McpEntry>()
 const deleting = ref(false)
 const headers = ref('')
 const clearHeaders = ref(false)
+const image = ref(defaultImageSettings)
+const imageDialog = ref<InstanceType<typeof ImageSettingsDialog>>()
 const deepSeek = ref({ baseUrl: 'https://api.deepseek.com', hasApiKey: false, useFetchApi: false })
 const deepSeekDraft = ref({ baseUrl: 'https://api.deepseek.com', apiKey: '', useFetchApi: false })
 const deepSeekDialog = ref<HTMLDialogElement>()
 
 onMounted(async () => {
   try {
-    const [settings, builtin, deepseek] = await Promise.all([mcpSettings(), builtInTools(), deepSeekSettings()])
+    const [settings, builtin, deepseek, generation] = await Promise.all([mcpSettings(), builtInTools(), deepSeekSettings(), imageSettings()])
     entries.value = settings.entries
     tools.value = builtin.tools
     deepSeek.value = deepseek
+    image.value = generation
   } catch (cause) { error.value = errorText(cause) }
 })
 
@@ -105,9 +110,10 @@ async function discover(entry: McpEntry) {
     <div v-if="entries" class="mcp-groups">
       <McpGroup v-for="entry in entries" :key="entry.id" :name="entry.name" :count="`${catalog(entry).length} 个工具`">
         <template #actions>
-          <template v-if="entry.id === 'deepseek'">
-            <span v-if="!deepSeek.hasApiKey" class="text-xs text-base-content/60">未配置密钥</span>
-            <button type="button" class="btn btn-sm" :aria-label="`${entry.name}设置`" @click="openDeepSeekSettings">设置</button>
+          <template v-if="entry.id === 'deepseek' || entry.id === 'image'">
+            <span v-if="!(entry.id === 'deepseek' ? deepSeek : image).hasApiKey" class="text-xs text-base-content/60">未配置密钥</span>
+            <span v-else-if="entry.id === 'image'" class="max-w-48 truncate text-xs text-base-content/70">{{ image.model }}</span>
+            <button type="button" class="btn btn-sm" :aria-label="`${entry.name}设置`" @click="entry.id === 'deepseek' ? openDeepSeekSettings() : imageDialog?.open()">设置</button>
           </template>
           <div v-if="entry.transport !== 'builtin'" class="flex flex-wrap gap-2">
             <button class="btn btn-sm" :disabled="busy" @click="discover(entry)">发现工具</button>
@@ -142,6 +148,7 @@ async function discover(entry: McpEntry) {
       <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn" :class="deleting ? 'btn-error' : 'btn-primary'" :disabled="busy">{{ deleting ? '删除' : '保存' }}</button></div>
     </form>
   </dialog>
+  <ImageSettingsDialog ref="imageDialog" v-model="image" />
   <dialog ref="deepSeekDialog" class="modal" aria-labelledby="deepseek-dialog-title" @close="deepSeekDraft.apiKey = ''" @cancel="busy && $event.preventDefault()">
     <form class="modal-box" @submit.prevent="submitDeepSeekSettings()">
       <h2 id="deepseek-dialog-title" class="text-lg font-semibold">DeepSeek API 设置</h2>

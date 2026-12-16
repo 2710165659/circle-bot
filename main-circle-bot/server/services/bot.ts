@@ -102,7 +102,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     const { scope, messageRef, signal } = bridge.permission
     const trajectory = new AgentTrajectory(store.trajectory, messageRef, contextReferences(history), () => updates.publish(scope, 'trajectory'))
     const prompt = await workspacePrompt(ready, skillLibrary, selected)
-    const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, mcpConfig.deepSeekSettings(), dsh)
+    const runtime = new MCPRuntime(mcpConfig.entries, bridge, key => selected.tools.includes(key), model.multimodal, mcpConfig.deepSeekSettings(), dsh, mcpConfig.imageSettings())
     try {
       const memory = JSON.stringify({
         event: 'global_memory',

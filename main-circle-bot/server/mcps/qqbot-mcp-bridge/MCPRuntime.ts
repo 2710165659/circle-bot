@@ -1,6 +1,8 @@
 import { callMemoryTool, memoryTools } from '../memory/tools.js'
 import { callTaskTool, taskTools } from '../tasks/tools.js'
 import { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
+import { generateWorkspaceImage, imageTools } from '../image/tools.js'
+import type { ImageDraft } from '../../../shared/imageGeneration.js'
 import { dshConnection } from '../dsh/connection.js'
 import type { DshIntegration } from '../dsh/DshIntegration.js'
 import { createHash } from 'node:crypto'
@@ -70,11 +72,21 @@ function addResultTime(text: string) {
 export class MCPRuntime {
   private readonly clients = new Map<string, { fingerprint: string; client: Client; server?: Server }>()
   error: string | null = null
-  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration) {}
+  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration, private readonly imageConfig?: ImageDraft) {}
 
   private localTools(id: string) {
     const { scope } = this.bridge.permission
     switch (id) {
+      case 'image': {
+        const settings = this.imageConfig
+        if (!settings?.apiKey) throw new Error('请先配置生图服务。')
+        const workspace = new WorkspaceIntegration({ entries: this.entries })
+        const defaults = JSON.stringify({ model: settings.model, size: settings.size || undefined, quality: settings.quality || undefined })
+        return {
+          definitions: imageTools.map(tool => ({ ...tool, description: `${tool.description} Configured defaults: ${defaults}.` })),
+          call: (_name: string, args: unknown, signal: AbortSignal) => generateWorkspaceImage(workspace, scope, settings, args, signal),
+        }
+      }
       case 'memory': return {
         definitions: memoryTools,
         call: (name: string, args: unknown) => callMemoryTool(this.bridge.store.data, scope, name, args),
@@ -106,6 +118,7 @@ export class MCPRuntime {
     this.error = null
     for (const entry of entries) {
       signal.throwIfAborted()
+      if (entry.id === 'image' && !this.imageConfig?.apiKey) continue
       if (entry.transport === 'builtin' && entry.id === 'qq' && !this.bridge.definitions().some(tool => this.allowed(mcpToolKey(entry.id, tool.name)))) continue
       if (entry.id === 'deepseek') {
         if (!this.deepSeekConfig?.apiKey) continue
@@ -171,7 +184,7 @@ export class MCPRuntime {
             execute: async (_id, args, callSignal) => {
               signal.throwIfAborted()
               const input = this.dsh && (entry.id === 'dsh' || entry.transport !== 'builtin') ? await this.dsh.prepare(entry, tool.name, args as Record<string, unknown>, this.bridge.permission.scope) : args as Record<string, unknown>
-              const result = await client.callTool({ name: tool.name, arguments: input }, undefined, { signal: callSignal ?? signal, timeout: 120_000 })
+              const result = await client.callTool({ name: tool.name, arguments: input }, undefined, { signal: callSignal ?? signal, timeout: entry.id === 'image' ? 220_000 : 120_000 })
               signal.throwIfAborted()
               callSignal?.throwIfAborted()
               if (this.dsh && ['dsh_send', 'dsh_send_batch', 'dsh_new_session'].includes(tool.name)) {

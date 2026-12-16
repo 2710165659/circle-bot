@@ -1,5 +1,6 @@
 import { fetchManagement, request } from './request.js'
 import type { McpEntry, Skill, Tool } from '../types/settings.js'
+import type { ImageDraft, ImageSettings } from '../../../shared/imageGeneration.js'
 import type { ConversationContact, ConversationKind } from '../../../shared/ConversationContact.js'
 
 export const conversationContacts = () => request<{ appId?: string; contacts: ConversationContact[] }>('/api/conversation-contacts')
@@ -11,6 +12,9 @@ export const discoverMcp = (id: string) => request<{ entries: McpEntry[] }>('/ap
 type DeepSeekSettings = { baseUrl: string; hasApiKey: boolean; useFetchApi: boolean }
 export const deepSeekSettings = () => request<DeepSeekSettings>('/api/mcp/deepseek')
 export const saveDeepSeekSettings = (baseUrl: string, apiKey: string, useFetchApi: boolean, clear = false) => request<DeepSeekSettings>('/api/mcp/deepseek', { baseUrl, apiKey, useFetchApi, clear })
+export const imageSettings = () => request<ImageSettings>('/api/mcp/image')
+export const saveImageSettings = (settings: ImageDraft | { clear: true }) => request<ImageSettings>('/api/mcp/image', settings)
+export const testImageSettings = (settings: ImageDraft, prompt: string) => request<{ preview: string }>('/api/mcp/image/test', { settings, prompt })
 export const listSkills = () => request<{ skills: Skill[] }>('/api/skills')
 export const saveSkill = (input: { id?: string; name: string; filename?: string; content?: string }) => request<Skill>('/api/skills', input)
 export async function downloadSkill(skill: Skill) {

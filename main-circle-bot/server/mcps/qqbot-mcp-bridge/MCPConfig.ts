@@ -8,9 +8,12 @@ import { z } from 'zod'
 import { writeConfig } from '../../custom-agent/writeConfig.js'
 import { workspaceTools } from '../../../shared/workspaceTools.js'
 import { deepSeekTools } from '../ds-api-mcp/tools.js'
+import { imageTools, parseImageSettings } from '../image/tools.js'
+import { defaultImageSettings, type ImageDraft } from '../../../shared/imageGeneration.js'
 
 interface Providers {
   deepSeek?: { baseUrl: string; apiKey: string; useFetchApi?: boolean }
+  image?: ImageDraft
 }
 
 const entrySchema = z.strictObject({
@@ -51,7 +54,9 @@ function workspace(): MCPEntry {
 
 function builtins(): MCPEntry[] {
   return [
-    builtin(), deepSeek(), dsh(), workspace(),
+    builtin(), deepSeek(),
+    { id: 'image', name: '图片生成', transport: 'builtin', enabled: true, tools: null, catalog: imageTools.map(({ name, description }) => ({ name, description })) },
+    dsh(), workspace(),
     { id: 'memory', name: '会话记忆', transport: 'builtin', enabled: true, tools: null, catalog: memoryTools.map(({ name, description }) => ({ name, description })) },
     { id: 'tasks', name: '定时任务', transport: 'builtin', enabled: true, tools: null, catalog: taskTools.map(({ name, description }) => ({ name, description })) },
   ]
@@ -74,7 +79,7 @@ export class MCPConfig {
       return
     }
     this.entries = this.parse(saved).entries
-    this.providers = { deepSeek: saved.deepSeek }
+    this.providers = { deepSeek: saved.deepSeek, image: saved.image }
   }
 
   parse(value: unknown): MCPSettings {
@@ -136,5 +141,22 @@ export class MCPConfig {
   publicDeepSeekSettings() {
     const settings = this.providers.deepSeek
     return { baseUrl: settings?.baseUrl ?? 'https://api.deepseek.com', hasApiKey: !!settings?.apiKey, useFetchApi: !!settings?.useFetchApi }
+  }
+
+  imageSettings() {
+    return this.providers.image
+  }
+
+  publicImageSettings() {
+    if (!this.providers.image) return defaultImageSettings
+    const { baseUrl, model, size, quality, apiKey } = this.providers.image
+    return { baseUrl, model, size, quality, hasApiKey: !!apiKey }
+  }
+
+  async saveImage(value: unknown) {
+    const image = this.providers.image && z.strictObject({ clear: z.literal(true) }).safeParse(value).success
+      ? { ...this.providers.image, apiKey: '' }
+      : parseImageSettings(value, this.providers.image)
+    await this.write(this.entries, { ...this.providers, image })
   }
 }

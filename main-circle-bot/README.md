@@ -20,6 +20,29 @@ npm ci --prefix dsh-circle-bot
 3. 需要子任务时启用 `dsh_send` 和工作区工具。上传 Skill 后在会话中勾选，下一次模型请求会同步资源。
 4. 在「对话记录 → 模型上下文」核对实际请求。QQ 用户通过 `qq_send`、`qq_send_image` 和 `qq_send_file` 收到回复。
 
+## 图片生成
+
+在「AI 配置 → MCP → 图片生成」填写 OpenAI 兼容服务的 Base URL、API Key 和模型，可选默认尺寸与质量。测试使用当前表单实际请求一张图片，仅在弹窗预览。保存后在「会话配置 → 可用工具」勾选 `image_generate`。
+
+每次调用生成一张图，只需传入 `prompt`。`path` 可填文件名或相对路径，省略时在当前会话工作区根目录自动命名。把返回的实际路径作为 `qq_send_image` 的 `source` 即可发送。
+
+```json
+{
+  "prompt": "水彩风格的山间日落，远处有一艘小船",
+  "path": "art/sunset.webp",
+  "size": "1536x1024",
+  "quality": "high",
+  "output_format": "webp",
+  "output_compression": 85
+}
+```
+
+`size`、`quality` 仅覆盖本次请求，省略时沿用设置页默认值，默认值为空时由服务决定。模型还可按服务支持情况指定 `background`、`output_format`、`output_compression` 和 `style`。透明背景搭配 PNG 或 WebP，压缩率为 0 至 100 的整数，仅用于 JPEG 或 WebP。
+
+生图服务按默认方式返回图片。后端下载 URL 指向的图片或解码 Base64，将文件保存到当前会话工作区。模型只收到相对路径、文件大小、媒体类型和时间。
+
+生成和下载遇到 HTTP 502、503、504 时各最多重试两次，共用 180 秒。上游返回 503 且提示 `No available compatible accounts` 时，两次重试至少分别等待 10 秒和 20 秒。生成重试复用同一个 `Idempotency-Key`，去重取决于服务端支持。下载重试只请求原图片地址。持续失败时可在对话记录中查看失败阶段、各次 HTTP 状态和最后一次请求 ID。
+
 ## 数据与调度
 
 `CIRCLE_DATA_DIR` 下的 `config` 保存配置，`db/messages.sqlite` 保存消息、上下文、记忆和任务。同一来源的用户消息、后台完成事件和定时唤醒按到达顺序处理。
