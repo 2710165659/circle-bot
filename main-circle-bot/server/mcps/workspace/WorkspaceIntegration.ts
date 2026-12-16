@@ -1,11 +1,12 @@
 import { mimeType } from '../../qqbot-sdk/downloadImage.js'
-import { workspaceListSchema, workspaceReadSchema, workspaceWriteSchema } from '../../../shared/workspaceTools.js'
+import { workspaceListSchema, workspaceReadSchema, workspaceTaskSchema, workspaceWriteSchema } from '../../../shared/workspaceTools.js'
+import type { BackgroundTasks } from '../../custom-agent/BackgroundTasks.js'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 import type { MCPConfig } from '../qqbot-mcp-bridge/MCPConfig.js'
 import { dshConnection } from '../dsh/connection.js'
 
 export class WorkspaceIntegration {
-  constructor(private readonly config: Pick<MCPConfig, 'entries'>) {}
+  constructor(private readonly config: Pick<MCPConfig, 'entries'>, private readonly tasks?: BackgroundTasks) {}
 
   private async request(scope: ConversationScope, action: 'list' | 'read' | 'write', path: string, signal?: AbortSignal, write?: string, encoding?: 'base64') {
     const connection = dshConnection(this.config.entries)
@@ -27,6 +28,10 @@ export class WorkspaceIntegration {
   }
 
   async call(scope: ConversationScope, name: string, args: unknown, signal: AbortSignal) {
+    if (name === 'workspace_task') {
+      if (!this.tasks) throw new Error('当前会话的后台任务查询不可用。')
+      return this.tasks.query(workspaceTaskSchema.parse(args).taskId)
+    }
     if (name === 'workspace_list') return this.request(scope, 'list', workspaceListSchema.parse(args).path ?? '', signal)
     if (name === 'workspace_write') {
       const { path, content } = workspaceWriteSchema.parse(args)

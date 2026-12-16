@@ -19,6 +19,9 @@ import type { ChatEntry } from './GroupAgent.js'
 
 export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length, run?: ConversationRun, memory?: string): Promise<string> {
   const provider = aiProvider(settings.protocol)
+  const entries = history.filter(entry => !entry.contextPrompt)
+  const supportsSystemEvents = provider.api === 'openai-completions' || provider.api === 'openai-responses'
+  const hasEvents = entries.some(entry => entry.role === 'system')
   const model: Model<typeof provider.api> = {
     id: settings.model, name: settings.modelName || settings.model, api: provider.api, provider: provider.provider, baseUrl: settings.baseUrl,
     reasoning: !!settings.reasoningEfforts || settings.reasoning !== 'off',
@@ -27,11 +30,13 @@ export async function generateReply(settings: AISettings, history: readonly Chat
       return [level, value === undefined ? null : value ?? undefined]
     })),
     input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: settings.maxContext, maxTokens: settings.maxTokens,
-    compat: provider.api === 'openai-completions' && settings.options?.maxTokensField ? { maxTokensField: settings.options.maxTokensField } : undefined,
+    compat: supportsSystemEvents ? {
+      supportsMidConvoSystemMessages: hasEvents,
+      maxTokensField: provider.api === 'openai-completions' ? settings.options?.maxTokensField : undefined,
+    } : undefined,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     headers: provider.id === 'xiaomi' && settings.apiKey ? { 'api-key': settings.apiKey } : undefined,
   }
-  const entries = history.filter(entry => !entry.contextPrompt)
   const images = settings.multimodal ? await loadConversationImages(entries, signal) : undefined
   const messages: Message[] = entries.map((entry, index) => entry.message ?? (entry.role === 'system' ? { role: 'system', content: entry.text, timestamp: entry.timestamp } : entry.role === 'user'
     ? { role: 'user', content: userContent(entry.text, images?.get(index)), timestamp: entry.timestamp }
@@ -42,6 +47,13 @@ export async function generateReply(settings: AISettings, history: readonly Chat
       }))
   const stream: StreamFn = (selected, context, options) => {
     trajectory?.begin(selected, context, newInputCount)
+    if (!supportsSystemEvents && hasEvents) {
+      const prefixLength = memory ? 2 : 1
+      context = { ...context, messages: context.messages.map((message, index) => {
+        if (index < prefixLength || message.role !== 'system') return message
+        return { role: 'user', content: `[Internal system event]\n${message.content}`, timestamp: message.timestamp }
+      }) }
+    }
     if (provider.api === 'anthropic-messages') return streamClaude(selected as Model<'anthropic-messages'>, context, options)
     if (provider.api === 'google-generative-ai') return streamGemini(selected as Model<'google-generative-ai'>, context, options)
     if (provider.api === 'openai-responses') return streamResponses(selected as Model<'openai-responses'>, context, options)

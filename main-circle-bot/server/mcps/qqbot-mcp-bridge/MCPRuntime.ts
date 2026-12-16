@@ -1,6 +1,7 @@
 import { callMemoryTool, memoryTools } from '../memory/tools.js'
 import { callTaskTool, taskTools } from '../tasks/tools.js'
 import { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
+import type { BackgroundTasks } from '../../custom-agent/BackgroundTasks.js'
 import { generateWorkspaceImage, imageTools } from '../image/tools.js'
 import type { ImageDraft } from '../../../shared/imageGeneration.js'
 import { dshConnection } from '../dsh/connection.js'
@@ -72,7 +73,7 @@ function addResultTime(text: string) {
 export class MCPRuntime {
   private readonly clients = new Map<string, { fingerprint: string; client: Client; server?: Server }>()
   error: string | null = null
-  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration, private readonly imageConfig?: ImageDraft) {}
+  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration, private readonly imageConfig?: ImageDraft, private readonly tasks?: BackgroundTasks) {}
 
   private localTools(id: string) {
     const { scope } = this.bridge.permission
@@ -96,7 +97,7 @@ export class MCPRuntime {
         call: (name: string, args: unknown) => callTaskTool(this.bridge.store.data, scope, name, args),
       }
       case 'workspace': {
-        const workspace = new WorkspaceIntegration({ entries: this.entries })
+        const workspace = new WorkspaceIntegration({ entries: this.entries }, this.tasks)
         return {
           definitions: workspaceTools,
           call: (name: string, args: unknown, signal: AbortSignal) => workspace.call(scope, name, args, signal),

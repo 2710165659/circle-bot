@@ -43,6 +43,12 @@ npm ci --prefix dsh-circle-bot
 
 生成和下载遇到 HTTP 502、503、504 时各最多重试两次，共用 180 秒。上游返回 503 且提示 `No available compatible accounts` 时，两次重试至少分别等待 10 秒和 20 秒。生成重试复用同一个 `Idempotency-Key`，去重取决于服务端支持。下载重试只请求原图片地址。持续失败时可在对话记录中查看失败阶段、各次 HTTP 状态和最后一次请求 ID。
 
+## 后台工具任务
+
+在「会话配置 → 可用工具 → 工作区」勾选 `workspace_task`。普通工具执行期间有新消息进入时，工具转入后台并返回 `running` 和 `taskId`。模型可用 `workspace_task({})` 查看本会话仍在运行的后台工具，或用 `workspace_task({"taskId":"调用回执中的 ID"})` 查询单项。查询本身立即返回。
+
+任务结束后，模型会收到带相同 `taskId` 的系统事件，`completed` 表示成功，`error` 表示失败。生图成功时事件包含工作区路径，失败时包含错误原因。当前会话在内存中保留最近 20 个已结束任务的查询信息，查不到时返回 `not_found`。DSH 子会话由 `dsh_status` 查询，定时任务由 `task_list` 查询。
+
 ## 数据与调度
 
 `CIRCLE_DATA_DIR` 下的 `config` 保存配置，`db/messages.sqlite` 保存消息、上下文、记忆和任务。同一来源的用户消息、后台完成事件和定时唤醒按到达顺序处理。
