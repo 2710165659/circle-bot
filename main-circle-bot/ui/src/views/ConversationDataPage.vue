@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { contactDisplayName, type ConversationContact } from '../../../shared/ConversationContact.js'
+import { beijingOffset, beijingTime } from '../../../shared/beijingTime.js'
 import { maxMemories, maxMemoryLength, type Memory, type ModelTask } from '../../../shared/conversationData.js'
 import { errorText, request } from '../api/request.js'
 import { conversationContacts } from '../api/settings.js'
@@ -31,7 +32,7 @@ const key = (kind: string, target: string) => new URLSearchParams({ kind, target
 const names = computed(() => new Map(contacts.value.map(contact => [key(contact.kind, contact.id),
   (contact.kind === 'group' ? '群聊 · ' : '私聊 · ') + contactDisplayName(contact)])))
 const conversation = computed(() => selected.value || (tasksPage.value ? '' : names.value.keys().next().value ?? ''))
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' })
+const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium' })
 let revision = 0
 let timer: ReturnType<typeof setInterval>
 
@@ -71,9 +72,8 @@ async function load(refreshContacts = false) {
     if (current === revision) loading.value = false
   }
 }
-function localTime(timestamp: number) {
-  const offset = new Date(timestamp).getTimezoneOffset()
-  return new Date(timestamp - offset * 60000).toISOString().slice(0, 19)
+function taskTime(timestamp: number) {
+  return beijingTime(timestamp).slice(0, 19)
 }
 
 async function open(item?: ModelTask | Memory, deleting = false) {
@@ -81,7 +81,7 @@ async function open(item?: ModelTask | Memory, deleting = false) {
   if (item && 'content' in item) {
     draft.value = { ...scope, memory: item, content: item.content }
   } else if (item) {
-    draft.value = { ...scope, task: item, conversation: key(item.kind, item.target), time: localTime(item.dueAt), prompt: item.prompt }
+    draft.value = { ...scope, task: item, conversation: key(item.kind, item.target), time: taskTime(item.dueAt), prompt: item.prompt }
   } else {
     draft.value = tasksPage.value ? { ...scope, time: '', prompt: '' } : { ...scope, content: '' }
   }
@@ -100,10 +100,10 @@ async function persist(entry: Draft) {
   }
   const { task, time, prompt } = entry
   if (entry.deleting) return request('/api/model-tasks/delete', { ...scope, id: task?.id, status: task?.status })
-  const dueAt = task && time === localTime(task.dueAt) ? task.dueAt : Date.parse(time)
+  const dueAt = task && time === taskTime(task.dueAt) ? task.dueAt : Date.parse(time + beijingOffset)
   if (!Number.isFinite(dueAt) || dueAt <= Date.now()) throw new Error('请选择未来的执行时间。')
   if (!prompt.trim()) throw new Error('请填写任务内容。')
-  await request('/api/model-tasks', { ...scope, id: task?.id, prompt: prompt.trim(), at: new Date(dueAt).toISOString() })
+  await request('/api/model-tasks', { ...scope, id: task?.id, prompt: prompt.trim(), at: beijingTime(dueAt) })
   if (status.value !== 'pending') status.value = ''
 }
 
@@ -211,7 +211,7 @@ onUnmounted(() => { revision++; clearInterval(timer) })
           <p>{{ draft.task?.status === 'pending' ? '确定取消并删除这项任务？' : '确定删除这条执行记录？' }}</p>
         </template>
         <template v-else>
-          <label class="field-label min-w-0">执行时间（本地时间）
+          <label class="field-label min-w-0">执行时间（北京时间 UTC+8）
             <input v-model="draft.time" class="input min-w-0 w-full" type="datetime-local" step="1" required>
           </label>
           <label class="field-label">任务内容

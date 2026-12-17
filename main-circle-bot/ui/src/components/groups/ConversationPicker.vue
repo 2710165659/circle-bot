@@ -18,7 +18,7 @@ const visible = computed(() => {
   return props.contacts.filter(contact => contact.kind === kind.value && (!onlySelected.value || props.selected(contact)) &&
     (!query || [contactDisplayName(contact), contact.lastSender, props.groupName(contact), contact.id].some(value => value?.toLocaleLowerCase().includes(query))))
 })
-const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
+const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' })
 
 function detail(contact: ConversationContact) {
   const sender = contact.kind === 'group' && contact.lastSender && contact.lastSender !== '未提供昵称' ? `最近发言：${contact.lastSender}` : ''

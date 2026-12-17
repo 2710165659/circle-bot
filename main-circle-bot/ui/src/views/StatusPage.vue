@@ -11,7 +11,7 @@ const gatewayLabels = { connecting: '连接中', connected: '已连接', reconne
 const webhookLabels = { waiting: '等待平台回调', verified: '回调已验证', receiving: '已收到回调', disabled: '未启用' }
 const checked = computed(() => {
   const time = Date.parse(props.status?.checkedAt ?? '')
-  return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN', { hour12: false }) : '—'
+  return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—'
 })
 const connection = computed(() => {
   const status = props.status
