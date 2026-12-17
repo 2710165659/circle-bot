@@ -17,7 +17,7 @@ services:
       CIRCLE_PROVIDER_DIR: /data/providers
       DSH_PORT: "47999"
     volumes:
-      - ./data:/data
+      - ./circle-bot-data:/data
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth').then(r => process.exit(r.ok ? 0 : 1))"]
       interval: 10s
@@ -41,9 +41,9 @@ services:
       DSH_PORT: "47999"
       CIRCLE_DATA_DIR: /data
     volumes:
-      - ./data/dsh-home:/data/dsh-home
-      - ./data/providers:/data/config:ro
-      - ./data/db:/data/db:ro
+      - ./circle-bot-data/dsh-home:/data/dsh-home
+      - ./circle-bot-data/providers:/data/config:ro
+      - ./circle-bot-data/db:/data/db:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:47999/favicon.svg', {headers: {Authorization: 'Bearer ' + require('node:fs').readFileSync('/data/config/dsh-token', 'utf8')}}).then(r => process.exit(r.ok ? 0 : 1))"]
       interval: 30s

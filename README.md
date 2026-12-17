@@ -75,7 +75,7 @@ Circle Bot 是一款可自行部署的 QQ 机器人。管理员可在网页管�
 
 ## Docker 部署
 
-从 [GitHub Releases](https://github.com/2710165659/circle-bot/releases) 下载同一版本的 `compose.yaml`、`circlebot.tar.gz` 和 `circlebot-dsh.tar.gz`，放在同一目录。预构建镜像适用于 Linux amd64。
+从 [GitHub Releases](https://github.com/2710165659/circle-bot/releases) 下载同一版本的 `compose.yaml`、`circlebot.tar.gz` 和 `circlebot-dsh.tar.gz`（Linux amd64）。将三个文件放在同一目录，在该目录下运行以下命令。
 
 ```sh
 docker load -i circlebot.tar.gz
@@ -83,21 +83,26 @@ docker load -i circlebot-dsh.tar.gz
 docker compose up -d --wait
 ```
 
-从源码部署时，在仓库根目录运行 `docker compose up -d --build --wait`。部署参数见 [compose.yaml](compose.yaml)，内部令牌在首次启动时自动生成。
+<details>
+<summary>从源码在本地构建镜像并部署</summary>
+
+在仓库根目录运行以下命令。
+
+```sh
+docker compose up -d --build --wait
+```
+
+</details>
+
+主服务和 DSH 的数据默认保存在 `./circle-bot-data/`。端口和挂载路径可在部署目录的 `compose.yaml` 中调整。
 
 ### 首次使用
 
-1. 打开 [管理台](http://127.0.0.1:3000)，用初始密码 `admin` 登录并设置新密码。
+1. 打开 [管理台](http://127.0.0.1:3000)，使用初始密码 `admin` 登录并设置新密码。
 2. 在「状态 → 添加机器人」填写 QQ 官方机器人的 AppID 和 AppSecret。
-3. 在「AI 配置 → 模型」添加模型并测试连接。按需配置 MCP 服务或上传 Skill。
+3. 在「AI 配置 → 模型」添加模型并测试连接。
 4. 在「会话配置」中选择回复模型、触发条件和可用工具，保留 QQ 发送能力，启用群聊或私聊配置。
-5. 向机器人发送符合触发条件的消息，在「对话记录」中查看处理过程。点击右上角的 DSH 可打开工作区。
-
-启用命令后，发送 `/stop` 停止任务并保留上下文，`/new` 停止任务并开启新对话，`/compact` 将当前上下文压缩为摘要。群聊中使用命令时需要 @ 机器人。
-
-### 数据与端口
-
-主服务数据和 DSH 工作区保存在 `./data/`，升级时请保留该目录。管理台和 DSH 网页代理默认仅限本机访问，端口分别为 `3000` 和 `48000`，可在 [compose.yaml](compose.yaml) 中调整。
+5. 发送符合触发条件的消息，在「对话记录」中查看回复和模型上下文。
 
 ## 本地开发
 
