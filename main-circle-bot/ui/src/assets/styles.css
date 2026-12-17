@@ -50,7 +50,6 @@
 
 .console-sidebar { background: #152945; color: #c7d7ef; }
 .console-brand { display: flex; gap: .75rem; align-items: center; height: 4rem; padding: 0 .5rem .75rem; margin-bottom: 1rem; border-bottom: 1px solid #304b70; color: #ffffff; font-size: 1.24rem; letter-spacing: -.025em; font-weight: 700; }
-.console-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .65rem; background: #426ee0; color: white; }
 .console-menu a { min-height: 2.625rem; border-radius: .5rem; gap: .8rem; font-size: .9rem; transition: background 150ms, color 150ms; }
 .console-menu > li { margin-bottom: .15rem; }
 .console-menu a:hover { background: #203d65; color: #ffffff; }
@@ -93,7 +92,6 @@
 .contact-chip .contact-avatar { width: 1.3rem; height: 1.3rem; font-size: .65rem; }
 
 body { -webkit-font-smoothing: antialiased; }
-.console-mark svg { width: 1.6rem; height: 1.6rem; stroke-width: 1.9; }
 .console-sidebar :focus-visible { outline-color: #9ec7ff; }
 .navbar { box-shadow: 0 1px 4px #203f6505; }
 .navbar .btn-sm { min-height: 2.2rem; }

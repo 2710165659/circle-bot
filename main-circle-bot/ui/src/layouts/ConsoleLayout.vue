@@ -71,7 +71,7 @@ async function openDsh() {
     <div class="drawer-side z-20">
       <label for="console-drawer" class="drawer-overlay" aria-label="关闭导航"></label>
       <aside id="sidebar" class="console-sidebar min-h-full w-56 p-4">
-        <a href="#status" class="console-brand" @click="drawer = false"><span class="console-mark"><NavIcon name="logo" /></span>Circle Bot</a>
+        <a href="#status" class="console-brand" @click="drawer = false"><img src="/logo.svg" alt="" class="size-9">Circle Bot</a>
         <nav aria-label="主导航">
           <ul class="menu console-menu w-full gap-1 p-0">
             <li v-for="entry in navigation" :key="entry.icon">

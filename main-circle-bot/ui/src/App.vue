@@ -122,7 +122,7 @@ onUnmounted(() => {
   <main v-else class="grid min-h-dvh place-items-center bg-base-200 p-4">
     <form class="card w-full max-w-sm border border-base-300 bg-base-100 shadow-sm" @submit.prevent="mustChange || passwordMode ? changePassword() : login()">
       <div class="card-body gap-4">
-        <h1 class="text-xl font-semibold">{{ mustChange || passwordMode ? '修改管理密码' : '管理端登录' }}</h1>
+        <h1 class="flex items-center gap-3 text-xl font-semibold"><img src="/logo.svg" alt="Circle Bot" class="size-10">{{ mustChange || passwordMode ? '修改管理密码' : '管理端登录' }}</h1>
         <label v-if="mustChange || passwordMode" class="grid gap-1 text-sm">当前密码<input v-model="password" class="input input-bordered" type="password" autocomplete="current-password" required></label>
         <label v-else class="grid gap-1 text-sm">密码<input v-model="password" class="input input-bordered" type="password" autocomplete="current-password" required></label>
         <label v-if="mustChange || passwordMode" class="grid gap-1 text-sm">新密码<input v-model="newPassword" class="input input-bordered" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>

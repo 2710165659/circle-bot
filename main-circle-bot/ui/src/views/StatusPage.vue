@@ -65,9 +65,7 @@ async function logout() {
   </Teleport>
   <div class="grid gap-5">
     <section class="surface-panel account-panel">
-      <div class="grid size-16 shrink-0 place-items-center overflow-hidden rounded-full bg-blue-100 text-primary">
-        <img v-if="avatar" :src="avatar" alt="" class="size-full object-cover"><NavIcon v-else name="logo" class="size-9" />
-      </div>
+      <img :src="avatar || '/logo.svg'" alt="" class="size-16 shrink-0 object-cover" :class="{ 'rounded-full': avatar }">
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-3">
           <h2 class="wrap-anywhere text-xl font-semibold">{{ status?.account?.username || (status?.appId ? '暂无账号资料' : 'QQ 机器人') }}</h2>

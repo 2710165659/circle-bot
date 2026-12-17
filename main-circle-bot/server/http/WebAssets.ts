@@ -5,6 +5,7 @@ export async function loadWebAssets() {
   const providerNames = [...new Set(aiProviders.map(provider => provider.icon))]
   const files = [
     { route: '/', file: 'index.html', type: 'text/html; charset=utf-8' },
+    { route: '/logo.svg', file: 'logo.svg', type: 'image/svg+xml' },
     { route: '/assets/console.css', file: 'assets/console.css', type: 'text/css; charset=utf-8' },
     { route: '/assets/console.js', file: 'assets/console.js', type: 'text/javascript; charset=utf-8' },
     ...providerNames.map(name => {
