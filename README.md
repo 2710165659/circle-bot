@@ -1,77 +1,51 @@
-# <img src="main-circle-bot/ui/public/logo.svg" width="40" align="center" alt=""> Circle Bot
+<h1 align="center">
+  <img src="main-circle-bot/ui/public/logo.svg" width="40" align="center" alt="">
+  Circle Bot
+</h1>
 
-让每个 QQ 群聊和私聊都有自己的 AI 助手
+<p align="center">让每个 QQ 群聊和私聊都有自己的 AI 助手</p>
 
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-7945C6?style=flat-square&logo=deepseek&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-087F67?style=flat-square&logo=docker&logoColor=white)
+<p align="center">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white">
+  <img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek%20Harness-7945C6?style=flat-square&amp;logo=deepseek&amp;logoColor=white">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-087F67?style=flat-square&amp;logo=docker&amp;logoColor=white">
+</p>
 
-Circle Bot 是一款可自行部署的 QQ 机器人。管理员可在网页管理台为不同群聊和私聊设置回复规则、提示词与可用工具。机器人可调用 DeepSeek Harness（DSH）整理资料、编写脚本和处理文件。目前仅支持 QQ 官方机器人接入。
+Circle Bot 是一款可自行部署的 QQ 智能机器人，提供网页管理台，目前仅支持 QQ 官方机器人接入。
 
 ## 项目特点
 
-### 独立的 DSH 运行环境
+- **独立会话**　不同机器人、群聊和私聊各有独立的消息队列与模型上下文。
+- **回复规则**　按会话自定义模型和提示词，支持全部消息、仅 @、关键词和正则触发。
+- **工具配置**　群聊和私聊可分别设置默认工具，也可为指定群或联系人单独配置。
+- **对话记录**　查看完整模型上下文，追踪每次工具调用及其结果。
+- **长期记忆**　按会话保存偏好，开启新对话后仍可使用。
+- **定时任务**　定时发送消息或唤醒模型执行任务。
+- **能力扩展**　通过 MCP 接入外部工具，按会话加载 Skill。
+- **隔离执行**　DeepSeek Harness（DSH）在独立容器中运行。各会话共享该环境，AI 可[跨工作区读写文件](docs/features.md#运行环境)。
 
-默认部署方案使用两个 Docker 容器。主服务负责 QQ 消息收发、会话调度和管理台。DSH 在独立的 Debian 容器中运行，预装 Node.js 和 Python，AI 可自行安装依赖、执行命令和修改系统配置。
-
-每个机器人账号下的群聊和私聊各有独立的工作目录，可分别配置 DSH 模型和 Skill。新任务可创建 DSH 会话，后续任务可沿用已有会话的上下文。
-
-> **权限取舍**
->
-> 为保留完整的 Linux 操作能力，DSH 默认以容器内的 root 身份运行，执行命令和读写文件无需逐次审批。所有会话共享同一个 DSH 容器，AI 可读写工作区外的文件，包括其他会话的工作目录。对系统环境的修改也会影响其他会话。Compose 以只读方式挂载主服务的模型与 MCP 配置及消息数据库。
+[查看功能说明与管理台截图](docs/features.md)
 
 ### 会话调度与后台任务
 
-每个会话独立维护消息队列和模型上下文。执行图片生成等耗时任务时，若有新消息到达，机器人会将任务转入后台，继续处理新消息。后台任务完成后，结果进入同一队列，与用户消息按到达顺序依次交给模型处理。
+空闲时，机器人立即处理第一条消息。模型生成期间收到的连续消息会按原顺序一起提交给模型。即使用户连续补充 5 条要求，下一轮也只需请求一次模型。
 
-发送文字、图片或文件时，机器人始终等待 QQ 返回发送结果。模型的中间输出与工具返回结果仅供内部处理。
+普通工具启动时若已有消息排队，或执行期间收到新消息，任务会转入后台。下一次请求先列出工具回执，再按顺序附上用户消息。机器人可先回复插话，待任务完成后继续处理结果。发送消息时始终等待 QQ 确认。[查看两种调度场景](docs/features.md#会话调度与后台任务)
 
-### 分别配置群聊、私聊与指定会话
-
-群聊和私聊可分别设置默认规则。如需为某个群或联系人单独设置规则，可在「会话配置」中新建配置，并在「生效会话」中选择对应的群或联系人。指定会话的配置优先于默认配置。
-
-每套配置均可独立选择回复模型、自定义提示词、指定可用工具和 Skill。触发条件支持全部消息、仅 @、关键词和正则表达式。
-
-![群聊和私聊分别设置模型、触发时机、提示词、可用工具、Skill 和命令](docs/screenshots/conversation-settings.png)
-
-## 管理台功能
-
-### 查看私聊的完整模型上下文
-
-在「对话记录 → 私聊」中选择联系人，切换至「模型上下文」。该视图直接读取当前会话的模型上下文，按原始顺序展示系统提示词、记忆、用户输入、模型输出、工具调用及返回结果。展开单条记录可查看调用参数和原始消息，切换至「QQ 消息」可核对实际收发的内容。
-
-下图记录了模型收到两次搜索结果后发起图片生成的过程。第 8 条消息显示图片生成任务已转入后台。
-
-![私聊的模型上下文，按顺序展示系统消息、用户输入、工具调用和后台执行状态](docs/screenshots/private-context.png)
-
-<details>
-<summary>查看工具定义和完整 JSON</summary>
-
-「工具定义」支持按名称或描述搜索，展开后可以查看参数结构。「完整 JSON」展示当前会话的全部模型上下文。下图截取了开头的系统提示词。
-
-![私聊完整 JSON 视图中的系统提示词](docs/screenshots/context-json.png)
-
-</details>
-
-### 按需开放工具
-
-内置 MCP 工具涵盖 QQ 消息收发、网页搜索与读取、文档识别、图片生成、工作区文件管理、长期记忆和定时任务。通过「AI 配置 → MCP」可接入外部服务。
-
-「会话配置 → 可用工具」支持按服务批量勾选，也可按名称或描述搜索后逐项选择。群聊和私聊可分别设置默认工具列表，指定群或联系人可单独启用图片生成、文件发送或 DSH 任务等能力。
-
-![在私聊配置中搜索工具并逐项勾选](docs/screenshots/tool-selection.png)
-
-### 管理记忆、定时任务和 Skill
-
-- **记忆**按会话保存偏好，开启新对话后仍然保留，可在「会话数据」中查看和删除。
-- **定时任务**支持在指定时间唤醒模型执行任务，或直接发送预设的文字、图片和文件。
-- **Skill** 支持上传 `SKILL.md` 或带资源的 ZIP 包。在会话配置中启用后，DSH 会从对应工作区加载。
-
-### 查看运行状态与用量
-
-「状态」页展示今日收发消息数、活跃群聊和私聊数，以及近七天的 Token 用量。点击柱状图可查看当日的普通输入、缓存读取、缓存写入和输出用量。
-
-![管理台显示今日消息统计和近七天 Token 用量](docs/screenshots/overview.png)
+```mermaid
+sequenceDiagram
+    participant U as QQ
+    participant B as Circle Bot
+    participant T as 图片生成任务
+    U->>B: 请求生成图片
+    B->>T: 开始生成
+    U->>B: 追问进度
+    Note over B,T: 图片生成转入后台
+    B-->>U: 回复当前进度
+    T-->>B: 生成结果进入原会话队列
+    B->>U: 发送图片
+    U-->>B: 确认发送结果
+```
 
 ## Docker 部署
 
