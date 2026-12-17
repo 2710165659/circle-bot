@@ -1,12 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { ActivityDay, TokenDay } from '../../shared/ManagementStatus.js'
+import { beijingOffsetMs } from '../../shared/beijingTime.js'
 
 const day = 86_400_000
-const shanghaiOffset = 8 * 3_600_000
 
 function week(now: number) {
-  const start = Math.floor((now + shanghaiOffset) / day) * day - shanghaiOffset - 6 * day
-  const dates = Array.from({ length: 7 }, (_, index) => new Date(start + index * day + shanghaiOffset).toISOString().slice(0, 10))
+  const start = Math.floor((now + beijingOffsetMs) / day) * day - beijingOffsetMs - 6 * day
+  const dates = Array.from({ length: 7 }, (_, index) => new Date(start + index * day + beijingOffsetMs).toISOString().slice(0, 10))
   return { start, dates }
 }
 

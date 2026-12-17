@@ -1,4 +1,5 @@
 import { callMemoryTool, memoryTools } from '../memory/tools.js'
+import { addResultTime } from '../../custom-agent/toolResult.js'
 import { callTaskTool, taskTools } from '../tasks/tools.js'
 import { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 import type { BackgroundTasks } from '../../custom-agent/BackgroundTasks.js'
@@ -56,18 +57,6 @@ export async function listTools(client: Client) {
     if (cursor) cursors.add(cursor)
   } while (cursor)
   return tools
-}
-
-function addResultTime(text: string) {
-  const time = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace(' ', 'T') + '+08:00'
-  try {
-    const value: unknown = JSON.parse(text)
-    if (Array.isArray(value)) return JSON.stringify({ time, result: value })
-    if (value && typeof value === 'object') return JSON.stringify({ ...value, time })
-    return JSON.stringify({ time, result: value })
-  } catch {
-    return JSON.stringify({ time, result: text })
-  }
 }
 
 export class MCPRuntime {
@@ -157,8 +146,8 @@ export class MCPRuntime {
                 if (!definitions.some(tool => tool.name === name) || !this.allowed(mcpToolKey(entry.id, name))) throw new Error('Tool disabled for this conversation.')
                 if ([historyImageToolName, 'workspace_read_image'].includes(name) && !this.multimodal) throw new Error('Image input is disabled for this model.')
                 const result = await call(name, args ?? {}, AbortSignal.any([signal, callSignal]))
-                if ('type' in result && result.type === 'image') return { content: [{ type: 'text', text: addResultTime('{}') }, result] }
-                return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }] }
+                if ('type' in result && result.type === 'image') return { content: [result] }
+                return { content: [{ type: 'text', text: JSON.stringify(result) }] }
               } catch (error) {
                 return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : 'Operation failed.' }] }
               }
@@ -201,11 +190,11 @@ export class MCPRuntime {
               }
               const content: (TextContent | ImageContent)[] = []
               for (const block of Array.isArray(result.content) ? result.content : []) {
-                if (block.type === 'text') content.push({ type: 'text', text: addResultTime(block.text) })
+                if (block.type === 'text') content.push({ type: 'text', text: addResultTime(block.text, tool.name) })
                 if (block.type === 'image' && this.multimodal) content.push({ type: 'image', data: block.data, mimeType: block.mimeType })
               }
               if (result.isError) throw new Error(content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') || 'MCP operation failed.')
-              if (!content.some(block => block.type === 'text')) content.push({ type: 'text', text: addResultTime('{}') })
+              if (!content.some(block => block.type === 'text')) content.unshift({ type: 'text', text: addResultTime('{}') })
               return { content, details: undefined }
             },
           })

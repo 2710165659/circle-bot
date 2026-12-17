@@ -1,3 +1,4 @@
+import { beijingTime } from '../../shared/beijingTime.js'
 import { randomUUID } from 'node:crypto'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 
@@ -33,14 +34,14 @@ export class BackgroundTasks {
 
   start(toolName: string, callId: string, startedAt: number) {
     const taskId = this.running.has(callId) || this.finished.has(callId) ? randomUUID() : callId
-    this.running.set(taskId, { taskId, toolName, startedAt: new Date(startedAt).toISOString(), status: 'running' })
+    this.running.set(taskId, { taskId, toolName, startedAt: beijingTime(startedAt), status: 'running' })
     return taskId
   }
 
   finish(taskId: string, result: BackgroundResult) {
     const running = this.running.get(taskId)!
     this.running.delete(taskId)
-    const task: BackgroundTask = { ...running, status: result.isError ? 'error' : 'completed', finishedAt: new Date().toISOString() }
+    const task: BackgroundTask = { ...running, status: result.isError ? 'error' : 'completed', finishedAt: beijingTime() }
     const data = resultData(result)
     if (result.isError) {
       const reason = data?.result ?? data?.message ?? data
@@ -51,7 +52,7 @@ export class BackgroundTasks {
     this.finished.set(taskId, task)
     if (this.finished.size > 20) this.finished.delete(this.finished.keys().next().value!)
     return JSON.stringify({
-      event: 'tool_task_completed', ...task, completed: true,
+      event: 'tool_task_completed', ...task, time: task.finishedAt, completed: true,
       result: data, instruction: completionInstruction(task),
     })
   }

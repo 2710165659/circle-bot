@@ -1,4 +1,5 @@
 import { asynchronousTools } from './asynchronousTools.js'
+import { addResultTime } from './toolResult.js'
 import type { ConversationRun } from './ConversationRun.js'
 import { qqDeliveryInstruction } from '../../shared/defaultPrompts.js'
 import { runAgentLoop } from '@earendil-works/pi-agent-core'
@@ -70,7 +71,12 @@ export async function generateReply(settings: AISettings, history: readonly Chat
       signal.throwIfAborted()
       const available = await tools?.() ?? []
       const selected = run ? asynchronousTools(available, run) : available
-      const system: Message = { role: 'system', content: `${prompt}\n${qqDeliveryInstruction}`, timestamp: Date.now(), toolsAdded: selected.map(({ name, description, parameters }) => ({ name, description, parameters })) }
+      const system: Message = {
+        role: 'system',
+        content: `${prompt}\n${qqDeliveryInstruction}\nUse Beijing time (UTC+8) for relative dates and schedules unless the user specifies another time zone. Pass timestamps to tools in ISO 8601 with +08:00.`,
+        timestamp: Date.now(),
+        toolsAdded: selected.map(({ name, description, parameters }) => ({ name, description, parameters })),
+      }
       const preferences: Message | undefined = memory ? { role: 'system', content: memory, timestamp: system.timestamp } : undefined
       run?.prompt(system, messages, preferences)
       const prefix = preferences ? [system, preferences] : [system]
@@ -78,7 +84,14 @@ export async function generateReply(settings: AISettings, history: readonly Chat
     } : undefined,
   }, event => {
     trajectory?.event(event)
-    if (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult')) run?.append([event.message])
+    if (event.type !== 'message_end') return
+    const message = event.message
+    if (message.role === 'toolResult' && message.isError) {
+      const content = message.content.map(block => block.type === 'text' ? { ...block, text: addResultTime(block.text) } : block)
+      run?.append([{ ...message, content }])
+    } else if (message.role === 'assistant' || message.role === 'toolResult') {
+      run?.append([message])
+    }
   }, signal, stream)
   const answer = result.findLast((entry): entry is AssistantMessage => entry.role === 'assistant')
   if (!answer || !['stop', 'length', ...(run ? ['toolUse'] : [])].includes(answer.stopReason)) throw new Error('模型未返回可发送的文本。')

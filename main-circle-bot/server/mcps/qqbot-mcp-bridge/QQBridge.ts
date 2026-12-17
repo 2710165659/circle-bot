@@ -145,11 +145,11 @@ export class QQBridge {
     this.permission.check()
     const message: LiveMessage = {
       id: sent.id, conversation: this.permission.scope.target, sender: this.account.id, nickname: this.account.name,
-      avatar: this.account.avatar, text, timestamp: sent.timestamp || new Date().toISOString(), images,
+      avatar: this.account.avatar, text, timestamp: sent.timestamp ?? '', images,
     }
     const saved = this.store.save(this.permission.scope, message, 'sent', { ...raw, ext_info: sent.ext_info })
     this.sent.push({ ref: saved.ref, text })
-    this.onSent(message)
+    this.onSent({ ...message, timestamp: saved.timestamp })
     return saved.ref
   }
 

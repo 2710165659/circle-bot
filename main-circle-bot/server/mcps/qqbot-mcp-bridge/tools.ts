@@ -8,7 +8,7 @@ export const sendSchema = z.strictObject({
   reference,
 })
 
-const time = z.iso.datetime({ offset: true }).describe('ISO 8601 timestamp with timezone, for example 2026-12-02T18:30:00+08:00.')
+const time = z.iso.datetime({ offset: true }).describe('Beijing time (UTC+8) in ISO 8601 format, e.g. 2027-01-01T18:30:00+08:00.')
 
 export const historySchema = z.strictObject({
   query: z.string().max(500).optional().describe('Optional keywords to search in message bodies.'),

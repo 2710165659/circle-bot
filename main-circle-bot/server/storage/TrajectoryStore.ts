@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { beijingTime } from '../../shared/beijingTime.js'
 import type { TrajectoryDetail, TrajectoryEvent } from '../../shared/Trajectory.js'
 import { modelOutputSections } from '../../shared/trajectoryResponse.js'
 import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
@@ -76,7 +77,7 @@ export class TrajectoryStore {
         }
       }
       const event: TrajectoryEvent = { id: Number(row.id), kind: row.kind === 'tool-result' ? 'tool-call' : row.kind as TrajectoryEvent['kind'],
-        timestamp: String(row.timestamp), step: row.step == null ? undefined : Number(row.step),
+        timestamp: beijingTime(Date.parse(String(row.timestamp))), step: row.step == null ? undefined : Number(row.step),
         preview: String(row.preview), status, durationMs }
       if (row.kind === 'tool-call' && callKey) calls.set(callKey, event)
       const events = byMessage.get(ref) ?? []

@@ -43,6 +43,7 @@ test('a system completion event can detach a running ordinary tool', async () =>
   const acknowledgement = await execution
   assert.equal(JSON.parse((acknowledgement.content[0] as { text: string }).text).status, 'running')
   assert.equal(JSON.parse((acknowledgement.content[0] as { text: string }).text).taskId, 'task-call')
+  assert.match(JSON.parse((acknowledgement.content[0] as { text: string }).text).time, /\+08:00$/)
   assert.ok(task)
   result.resolve()
   assert.deepEqual(await task, { content: [{ type: 'text', text: 'final' }], details: undefined })
@@ -94,6 +95,8 @@ for (const failed of [false, true]) {
     await original
     assert.equal(pending.tasks.length, 1)
     assert.equal(pending.tasks[0].status, 'running')
+    assert.match(pending.time, /\+08:00$/)
+    assert.match(pending.tasks[0].startedAt, /\+08:00$/)
     const taskId = pending.tasks[0].taskId
     assert.equal(taskId, 'image-id')
     assert.equal((await queryTask(agent, { ...scope, kind: 'group' }, { taskId })).status, 'not_found')
@@ -106,6 +109,9 @@ for (const failed of [false, true]) {
     const event = JSON.parse(events[0].text)
     assert.equal(event.taskId, taskId)
     assert.equal(event.completed, true)
+    assert.equal(event.startedAt, pending.tasks[0].startedAt)
+    assert.match(event.finishedAt, /\+08:00$/)
+    assert.equal(event.time, event.finishedAt)
     assert.equal(event.status, failed ? 'error' : 'completed')
     assert.match(event.instruction, failed ? /qq_send / : /qq_send_image/)
     assert.deepEqual((await queryTask(agent, scope, {})).tasks, [])

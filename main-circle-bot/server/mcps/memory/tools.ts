@@ -22,7 +22,7 @@ export function callMemoryTool(data: ConversationData, scope: ConversationScope,
   switch (name) {
     case 'memory_list':
       empty.parse(args)
-      return { memories: data.memories(scope) }
+      return { memories: data.modelMemories(scope) }
     case 'memory_add': return data.addMemory(scope, addMemory.parse(args).content)
     case 'memory_update': {
       const { id, content } = updateMemory.parse(args)

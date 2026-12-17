@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { maxMemories, type Memory, type ModelTask } from '../../shared/conversationData.js'
+import { beijingTime } from '../../shared/beijingTime.js'
 import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
 function key({ appId, kind, target }: ConversationScope) {
@@ -28,6 +29,10 @@ export class ConversationData {
   memories(scope: ConversationScope) {
     return this.db.prepare(`SELECT id,content,updated_at AS updatedAt FROM memories
       WHERE app_id=? AND kind=? AND target=? ORDER BY updated_at DESC,rowid DESC`).all(...key(scope)) as unknown as Memory[]
+  }
+
+  modelMemories(scope: ConversationScope) {
+    return this.memories(scope).map(memory => ({ ...memory, updatedAt: beijingTime(memory.updatedAt) }))
   }
 
   addMemory(scope: ConversationScope, content: string) {
@@ -65,16 +70,16 @@ export class ConversationData {
     const dueAt = at ? Date.parse(at) : null
     if (dueAt !== null && (!Number.isFinite(dueAt) || dueAt <= Date.now())) throw new Error('Choose a future time with a time zone.')
     if (id) {
-      const result = this.db.prepare(`UPDATE model_tasks SET prompt=coalesce(?,prompt),due_at=coalesce(?,due_at)
-        WHERE id=? AND app_id=? AND kind=? AND target=? AND status='pending'`).run(prompt ?? null, dueAt, id, ...key(scope))
-      if (!result.changes) throw new Error('Pending task not found in this conversation.')
-      return { id, updated: true }
+      const task = this.db.prepare(`UPDATE model_tasks SET prompt=coalesce(?,prompt),due_at=coalesce(?,due_at)
+        WHERE id=? AND app_id=? AND kind=? AND target=? AND status='pending' RETURNING due_at`).get(prompt ?? null, dueAt, id, ...key(scope))
+      if (!task) throw new Error('Pending task not found in this conversation.')
+      return { id, updated: true, at: beijingTime(Number(task.due_at)) }
     }
     if (!prompt || !dueAt) throw new Error('Provide a task prompt and a scheduled time.')
     const taskId = randomUUID()
     this.db.prepare('INSERT INTO model_tasks(id,app_id,kind,target,prompt,due_at) VALUES (?,?,?,?,?,?)')
       .run(taskId, ...key(scope), prompt, dueAt)
-    return { id: taskId, at }
+    return { id: taskId, at: beijingTime(dueAt) }
   }
 
   deleteTask(scope: ConversationScope, id: string, status: Exclude<ModelTask['status'], 'running'> = 'pending') {
@@ -93,7 +98,7 @@ export class ConversationData {
     ) RETURNING id,kind,target,prompt,due_at`).get(appId, now)
     if (!row) return
     const scope: ConversationScope = { appId, kind: row.kind as ConversationScope['kind'], target: String(row.target) }
-    return { scope, id: String(row.id), prompt: String(row.prompt), at: new Date(Number(row.due_at)).toISOString() }
+    return { scope, id: String(row.id), prompt: String(row.prompt), at: beijingTime(Number(row.due_at)) }
   }
 
   finish(id: string, error?: string) {

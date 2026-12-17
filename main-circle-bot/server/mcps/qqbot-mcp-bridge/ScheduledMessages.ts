@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { beijingTime } from '../../../shared/beijingTime.js'
 import type { MessageStore, ConversationScope } from './MessageStore.js'
 import type { ScheduledContent } from './tools.js'
 
@@ -21,7 +22,7 @@ export class ScheduledMessages {
     const ref = `s_${randomUUID()}`
     this.store.db.prepare("INSERT INTO scheduled_messages VALUES (?,?,?,?,?,?,'pending',NULL)")
       .run(ref, scope.appId, scope.kind, scope.target, at, JSON.stringify(input.message))
-    return { ok: true, ref, send_at: new Date(at).toISOString() }
+    return { ok: true, ref, send_at: beijingTime(at) }
   }
 
   list(scope: ConversationScope, options: { limit?: number; after?: string }) {
@@ -31,7 +32,7 @@ export class ScheduledMessages {
     if (options.after && !cursor) throw new Error('Scheduled message reference does not belong to this conversation.')
     const rows = this.store.db.prepare("SELECT ref,at,content FROM scheduled_messages WHERE app_id=? AND kind=? AND target=? AND status='pending' AND (at,ref)>(?,?) ORDER BY at,ref LIMIT ?")
       .all(...key, cursor?.at ?? 0, cursor?.ref ?? '', limit + 1) as unknown as Job[]
-    const tasks = rows.slice(0, limit).map(row => ({ ref: row.ref, send_at: new Date(row.at).toISOString(), message: JSON.parse(row.content) }))
+    const tasks = rows.slice(0, limit).map(row => ({ ref: row.ref, send_at: beijingTime(row.at), message: JSON.parse(row.content) }))
     return { tasks, next: rows.length > limit ? tasks.at(-1)?.ref : undefined }
   }
 

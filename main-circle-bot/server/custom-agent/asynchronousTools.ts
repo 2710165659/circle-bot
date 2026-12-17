@@ -1,3 +1,4 @@
+import { beijingTime } from '../../shared/beijingTime.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ConversationRun } from './ConversationRun.js'
 
@@ -16,7 +17,7 @@ export function asynchronousTools(tools: AgentTool[], run: ConversationRun): Age
       const normalized = task.catch(error => ({ isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }] }))
       const taskId = run.background(normalized, tool.name, args[0], startedAt)
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify({ status: 'running', taskId, completionNotification: true, message: 'Execution continues in the background. Completion will be reported automatically. Do not repeat this call or poll for completion.' }) }],
+        content: [{ type: 'text' as const, text: JSON.stringify({ status: 'running', taskId, time: beijingTime(), completionNotification: true, message: 'Execution continues in the background. Completion will be reported automatically. Do not repeat this call or poll for completion.' }) }],
         details: undefined
       }
     }

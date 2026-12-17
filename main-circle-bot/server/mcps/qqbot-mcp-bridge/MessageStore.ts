@@ -1,4 +1,5 @@
 import { ConversationData } from '../../storage/ConversationData.js'
+import { beijingTime } from '../../../shared/beijingTime.js'
 import { dataDirectory } from '../../config/paths.js'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -75,22 +76,23 @@ export class MessageStore {
     this.trajectory = new TrajectoryStore(this.db)
   }
 
-  save(scope: ConversationScope, message: LiveMessage, direction: StoredMessage['direction'], raw: object): { ref: string; inserted: boolean } {
+  save(scope: ConversationScope, message: LiveMessage, direction: StoredMessage['direction'], raw: object) {
     const ref = `m_${randomUUID()}`
-    const timestamp = Number.isFinite(Date.parse(message.timestamp)) ? message.timestamp : new Date().toISOString()
+    const parsed = Date.parse(message.timestamp)
+    const timestamp = Number.isFinite(parsed) ? parsed : Date.now()
     const result = this.db.prepare(`INSERT OR IGNORE INTO messages
       (ref,app_id,kind,target,platform_id,sender,nickname,avatar,text,timestamp,time_ms,images,direction,raw)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       ref, scope.appId, scope.kind, scope.target, message.id, message.sender, message.nickname,
-      message.avatar ?? null, message.text, timestamp, Date.parse(timestamp), JSON.stringify(message.images), direction, JSON.stringify(raw),
+      message.avatar ?? null, message.text, beijingTime(timestamp), timestamp, JSON.stringify(message.images), direction, JSON.stringify(raw),
     )
     if (!result.changes && direction === 'sent') {
       this.db.prepare(`UPDATE messages SET text=?,raw=?,images=? WHERE app_id=? AND kind=? AND target=? AND platform_id=? AND direction='sent'`)
         .run(message.text, JSON.stringify(raw), JSON.stringify(message.images), scope.appId, scope.kind, scope.target, message.id)
     }
-    const saved = this.db.prepare('SELECT ref FROM messages WHERE app_id=? AND kind=? AND target=? AND platform_id=?')
-      .get(scope.appId, scope.kind, scope.target, message.id) as { ref: string }
-    return { ref: saved.ref, inserted: Number(result.changes) > 0 }
+    const saved = this.db.prepare('SELECT ref,time_ms FROM messages WHERE app_id=? AND kind=? AND target=? AND platform_id=?')
+      .get(scope.appId, scope.kind, scope.target, message.id) as { ref: string; time_ms: number }
+    return { ref: saved.ref, inserted: Number(result.changes) > 0, timestamp: beijingTime(saved.time_ms) }
   }
 
   recent(appId: string, kind: 'group' | 'private'): LiveMessage[] {
@@ -301,7 +303,7 @@ export class MessageStore {
     return {
       ref: String(row.ref), id: String(row.platform_id), conversation: String(row.target), sender: String(row.sender),
       nickname: String(row.nickname), avatar: row.avatar ? String(row.avatar) : undefined,
-      text: String(row.text), timestamp: String(row.timestamp), images: JSON.parse(String(row.images)),
+      text: String(row.text), timestamp: beijingTime(Number(row.time_ms)), images: JSON.parse(String(row.images)),
       direction: row.direction as StoredMessage['direction'], raw: JSON.parse(String(row.raw)), recalled: !!row.recalled,
     }
   }

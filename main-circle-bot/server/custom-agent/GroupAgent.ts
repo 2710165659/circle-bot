@@ -1,3 +1,4 @@
+import { addResultTime } from './toolResult.js'
 import type { ModelContextStore } from '../storage/ModelContextStore.js'
 import type { ConversationRun } from './ConversationRun.js'
 import { BackgroundTasks } from './BackgroundTasks.js'
@@ -72,7 +73,7 @@ export class GroupAgent {
         if (entry.message?.role !== 'assistant') continue
         for (const block of entry.message.content) {
           if (block.type !== 'toolCall' || completed.has(block.id)) continue
-          history.push({ role: 'assistant', text: '', timestamp: Date.now(), ref: entry.ref, message: { role: 'toolResult', toolCallId: block.id, toolName: block.name, isError: true, content: [{ type: 'text', text: 'Cancelled by /stop.' }], timestamp: Date.now() } })
+          history.push({ role: 'assistant', text: '', timestamp: Date.now(), ref: entry.ref, message: { role: 'toolResult', toolCallId: block.id, toolName: block.name, isError: true, content: [{ type: 'text', text: addResultTime('Cancelled by /stop.') }], timestamp: Date.now() } })
         }
       }
     }

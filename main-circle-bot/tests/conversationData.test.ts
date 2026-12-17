@@ -6,9 +6,52 @@ import { callMemoryTool } from '../server/mcps/memory/tools.js'
 import { callTaskTool } from '../server/mcps/tasks/tools.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
+import { ScheduledMessages } from '../server/mcps/qqbot-mcp-bridge/ScheduledMessages.js'
+import type { MessageStore } from '../server/mcps/qqbot-mcp-bridge/MessageStore.js'
+import { addResultTime } from '../server/custom-agent/toolResult.js'
 
 const group = { appId: '123', kind: 'group' as const, target: 'same' }
 const otherScopes = [{ ...group, kind: 'private' as const }, { ...group, target: 'other' }, { ...group, appId: '456' }]
+
+test('定时唤醒、QQ 定时发送和记忆按北京时间返回并保留原始时刻', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationData(db)
+  const schedules = new ScheduledMessages({ db } as MessageStore)
+  const utc = '2099-12-31T16:30:00.123Z'
+  const beijing = '2100-01-01T00:30:00.123+08:00'
+  const due = Date.parse(utc)
+  const created = store.saveTask(group, 'wake', utc)
+  assert.equal(created.at, beijing)
+  assert.equal(store.saveTask(group, 'edited', undefined, created.id).at, beijing)
+  assert.equal(store.saveTask(group, undefined, '2099-12-31T11:30:00.123-05:00', created.id).at, beijing)
+  assert.equal(store.claim(group.appId, due - 1), undefined)
+  assert.equal(store.claim(group.appId, due)?.at, beijing)
+  store.finish(created.id)
+  const list = callTaskTool(store, group, 'task_list', {})
+  assert.ok('tasks' in list)
+  assert.equal(list.tasks[0].at, beijing)
+  assert.match(list.tasks[0].finishedAt!, /\+08:00$/)
+  assert.equal(Date.parse(list.tasks[0].finishedAt!), store.tasks(group)[0].finishedAt)
+  const delivery = schedules.create(group, { send_at: utc, message: { type: 'text', text: 'hello' } })
+  assert.equal(delivery.send_at, beijing)
+  assert.equal(schedules.list(group, {}).tasks[0].send_at, beijing)
+  store.addMemory(group, 'short replies')
+  const memory = store.modelMemories(group)[0]
+  assert.match(memory.updatedAt, /\+08:00$/)
+  assert.equal(Date.parse(memory.updatedAt), store.memories(group)[0].updatedAt)
+})
+
+test('DSH 工具时间使用 UTC+8，保留消息正文和分页游标', () => {
+  const text = '2026-12-31T16:00:00Z'
+  const timestamp = Date.parse(text)
+  const history = JSON.parse(addResultTime(JSON.stringify({ messages: [{ time: timestamp, text }] }), 'dsh_history'))
+  assert.deepEqual(history.messages, [{ time: '2027-01-01T00:00:00+08:00', text }])
+  assert.match(history.time, /\+08:00$/)
+  const sessions = JSON.parse(addResultTime(JSON.stringify({ items: [{ createdAt: timestamp }], nextCursor: 'cursor' }), 'dsh_list_sessions'))
+  assert.equal(sessions.items[0].createdAt, '2027-01-01T00:00:00+08:00')
+  assert.equal(sessions.nextCursor, 'cursor')
+})
 
 test('a stale management draft cannot overwrite or delete a memory changed by the model', t => {
   const db = new DatabaseSync(':memory:')

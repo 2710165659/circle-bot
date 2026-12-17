@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { beijingTime } from '../../../shared/beijingTime.js'
 import type { ConversationData } from '../../storage/ConversationData.js'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 
 const id = z.uuid()
-const at = z.iso.datetime({ offset: true }).describe('Future ISO 8601 timestamp with Z or a numeric UTC offset.')
+const at = z.iso.datetime({ offset: true }).describe('Future Beijing time (UTC+8) in ISO 8601 format, e.g. 2027-01-01T18:30:00+08:00.')
 const prompt = z.string().trim().min(1).max(4000).describe('Task for the model to perform when it wakes up.')
 const empty = z.strictObject({})
 const byId = z.strictObject({ id })
@@ -12,7 +13,7 @@ const updateTask = z.strictObject({ id, at: at.optional(), prompt: prompt.option
 
 export const taskTools = [
   { name: 'task_create', description: 'Wake the model once at a future time to execute a prompt in this conversation. For direct scheduled QQ delivery use qq_schedule_send.', schema: createTask },
-  { name: 'task_list', description: 'List pending, running, completed and failed model wake-ups in this conversation. Times are UTC.', schema: empty },
+  { name: 'task_list', description: 'List pending, running, completed and failed model wake-ups in this conversation. Times use Beijing time (UTC+8).', schema: empty },
   { name: 'task_update', description: 'Reschedule a pending model wake-up or replace its prompt by ID.', schema: updateTask },
   { name: 'task_delete', description: 'Cancel and remove a pending model wake-up by ID.', schema: byId },
 ]
@@ -30,7 +31,9 @@ export function callTaskTool(data: ConversationData, scope: ConversationScope, n
     case 'task_delete': return data.deleteTask(scope, byId.parse(args).id)
     case 'task_list':
       empty.parse(args)
-      return { tasks: data.tasks(scope).map(({ dueAt, finishedAt, ...task }) => ({ ...task, at: new Date(dueAt).toISOString(), finishedAt: finishedAt && new Date(finishedAt).toISOString() })) }
+      return { tasks: data.tasks(scope).map(({ dueAt, finishedAt, ...task }) => ({
+        ...task, at: beijingTime(dueAt), finishedAt: finishedAt === null ? null : beijingTime(finishedAt),
+      })) }
     default: throw new Error('Unknown task tool.')
   }
 }

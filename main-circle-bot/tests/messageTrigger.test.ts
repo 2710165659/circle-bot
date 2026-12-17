@@ -98,12 +98,17 @@ test('群聊和私聊未命中消息保留历史但不进入模型上下文', as
   try {
     for (const kind of ['group', 'private'] as const) {
       handleMessage(received('普通消息', kind))
-      handleMessage(received('请帮助我', kind))
+      const incoming = received('请帮助我', kind)
+      incoming.message.timestamp = '2026-12-31T16:00:01Z'
+      handleMessage(incoming)
       const scope = { appId: '123', kind, target: kind === 'group' ? 'group' : 'user' }
       assert.equal(store.history(scope).messages.length, 2)
       const context = store.query(scope, { contextOnly: true }).messages
       assert.equal(context.length, 1)
       assert.equal(context[0].text, '请帮助我')
+      assert.equal(context[0].time, '2027-01-01T00:00:01+08:00')
+      const [, entry] = enqueued.at(-1) as [unknown, { text: string }]
+      assert.equal(JSON.parse(entry.text).time, context[0].time)
     }
     assert.equal(enqueued.length, 2)
     assert.equal(workspaces.length, 4)
