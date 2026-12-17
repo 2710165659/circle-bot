@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v**'
+      - 'V**'
+
+permissions:
+  contents: write
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check tag against main
+        id: tag
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "on_main=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping tag outside main"
+          fi
+
+      - name: Build and start both containers
+        if: steps.tag.outputs.on_main == 'true'
+        run: |
+          docker compose build
+          docker compose up --no-build --wait --wait-timeout 120
+          docker compose down
+
+      - name: Package Linux amd64 images
+        if: steps.tag.outputs.on_main == 'true'
+        shell: bash
+        run: |
+          mkdir release
+          for image in circlebot circlebot-dsh; do
+            docker tag "$image:local" "$image:$GITHUB_SHA"
+            docker save "$image:$GITHUB_SHA" | gzip -1 > "release/$image.tar.gz"
+          done
+          sed -e '/^    build:/d' -e "s/:local$/:$GITHUB_SHA/" compose.yaml > release/compose.yaml
+          docker compose -f release/compose.yaml config --quiet
+
+      - name: Publish GitHub Release
+        if: steps.tag.outputs.on_main == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes release/*
