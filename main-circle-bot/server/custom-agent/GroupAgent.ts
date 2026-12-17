@@ -29,6 +29,15 @@ interface GroupSession {
   interrupt?: () => void
 }
 function sessionKey(scope: ConversationScope) { return JSON.stringify([scope.appId, scope.kind, scope.target]) }
+
+function takeBatch(pending: Work[]) {
+  let size = 1
+  if (pending[0].entry?.role === 'user') {
+    while (pending[size]?.entry?.role === 'user') size++
+  }
+  return pending.splice(0, size)
+}
+
 export class GroupAgent {
   #groups = new Map<string, GroupSession>()
   error: string | null = null
@@ -82,18 +91,20 @@ export class GroupAgent {
     this.error = null
   }
   enqueue(scope: ConversationScope, entry: Omit<ChatEntry, 'role' | 'timestamp'>, run: Work['run'], role: 'user' | 'system' = 'user'): Promise<void> {
+    return this.schedule(scope, run, { ...entry, role, timestamp: Date.now() })
+  }
+  private schedule(scope: ConversationScope, run: Work['run'], entry?: ChatEntry): Promise<void> {
     const session = this.session(scope)
-    const message: ChatEntry = { ...entry, role, timestamp: Date.now() }
     session.interrupt?.()
     return new Promise(resolve => {
-      session.pending.push({ entry: message, run, resolve })
+      session.pending.push({ entry, run, resolve })
       void this.drain(scope, session)
     })
   }
   async command(scope: ConversationScope, action: (history: ChatEntry[], signal: AbortSignal) => Promise<ChatEntry[]>, clearsContext = false) {
     if (clearsContext) this.cancel(scope)
     const session = this.session(scope)
-    return this.enqueue(scope, { text: '' }, async (_history, signal) => {
+    return this.schedule(scope, async (_history, signal) => {
       session.history = await action([...session.history].filter(entry => entry.text || entry.message), signal)
       this.changed(scope, session)
       return []
@@ -104,8 +115,11 @@ export class GroupAgent {
     session.running = true
     try {
       while (session.pending.length && !session.controller.signal.aborted) {
-        const work = session.pending.shift()!
-        if (work.entry?.text || work.entry?.message) session.history.push(work.entry)
+        const batch = takeBatch(session.pending)
+        const work = batch.at(-1)!
+        for (const item of batch) {
+          if (item.entry) session.history.push(item.entry)
+        }
         let interrupt!: () => void
         const interrupted = new Promise<void>(resolve => { interrupt = resolve })
         session.interrupt = interrupt
@@ -158,7 +172,7 @@ export class GroupAgent {
         signal.addEventListener('abort', abort, { once: true })
         try {
           this.changed(scope, session)
-          await Promise.race([work.run([...session.history], signal, work.entry ? 1 : 0, control), cancelled])
+          await Promise.race([work.run([...session.history], signal, work.entry ? batch.length : 0, control), cancelled])
           if (toolResults && !tasks && !session.controller.signal.aborted && !session.pending.length) session.pending.push({ run: work.run, resolve: () => {} })
         } catch (error) {
           if (!session.controller.signal.aborted) this.error = error instanceof Error ? error.message : String(error)
@@ -166,7 +180,7 @@ export class GroupAgent {
           signal.removeEventListener('abort', abort)
           session.interrupt = undefined
           clean()
-          work.resolve()
+          for (const item of batch) item.resolve()
         }
       }
     } finally { session.running = false }

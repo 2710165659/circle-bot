@@ -45,13 +45,17 @@ npm ci --prefix dsh-circle-bot
 
 ## 后台工具任务
 
-在「会话配置 → 可用工具 → 工作区」勾选 `workspace_task`。普通工具执行期间有新消息进入时，工具转入后台并返回 `running` 和 `taskId`。模型可用 `workspace_task({})` 查看本会话仍在运行的后台工具，或用 `workspace_task({"taskId":"调用回执中的 ID"})` 查询单项。查询本身立即返回。
+普通工具启动时已有事件排队，或执行期间收到新事件，工具会转入后台。模型上下文中，工具调用后紧跟一条包含 `running` 和 `taskId` 的工具回执。下一次请求按顺序携带该回执和连续排队的用户消息。
+
+在「会话配置 → 可用工具 → 工作区」勾选 `workspace_task`。模型可用 `workspace_task({})` 查看本会话仍在运行的后台工具，或用 `workspace_task({"taskId":"调用回执中的 ID"})` 查询单项。查询本身立即返回。
 
 任务结束后，模型会收到带相同 `taskId` 的系统事件，`completed` 表示成功，`error` 表示失败。生图成功时事件包含工作区路径，失败时包含错误原因。当前会话在内存中保留最近 20 个已结束任务的查询信息，查不到时返回 `not_found`。DSH 子会话由 `dsh_status` 查询，定时任务由 `task_list` 查询。
 
 ## 数据与调度
 
-`CIRCLE_DATA_DIR` 下的 `config` 保存配置，`db/messages.sqlite` 保存消息、上下文、记忆和任务。同一来源的用户消息、后台完成事件和定时唤醒按到达顺序处理。
+`CIRCLE_DATA_DIR` 下的 `config` 保存配置，`db/messages.sqlite` 保存消息、上下文、记忆和任务。
+
+同一来源按到达顺序调度。空闲时立即处理首条消息。每轮将队首连续的用户消息按原顺序作为多条独立输入，一次提交给模型，以最后一条消息关联 QQ 回复和执行轨迹。命令、后台完成事件和定时唤醒分别执行，前后的用户消息分批提交。
 
 - `/stop` 停止当前工作并保留上下文。`/new` 清空模型上下文。长期记忆独立存储。
 - [记忆工具](server/mcps/memory/tools.ts) `memory_*` 管理本会话的偏好。[定时任务工具](server/mcps/tasks/tools.ts) `task_*` 设置一次性模型唤醒。`qq_schedule_send` 到点直接投递预先指定的内容。

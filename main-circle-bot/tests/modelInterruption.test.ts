@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { createServer } from 'node:http'
 import { generateReply } from '../server/custom-agent/generateReply.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
@@ -12,8 +12,9 @@ function gate() {
   return { promise, resolve }
 }
 
-test('full model loop handles interruption while tool is unresolved, then requests with tool result', { timeout: 15000 }, async t => {
-  const toolStarted = gate(), toolDone = gate(), interruptionRequested = gate()
+async function setupModel(t: TestContext) {
+  const firstRequest = gate(), allowToolCall = gate()
+  const toolStarted = gate(), toolDone = gate(), completionHandled = gate()
   const requests: any[] = []
   const server = createServer(async (req, res) => {
     const chunks = []
@@ -21,7 +22,10 @@ test('full model loop handles interruption while tool is unresolved, then reques
     const body = JSON.parse(Buffer.concat(chunks).toString())
     requests.push(body)
     const first = requests.length === 1
-    if (!first && body.messages.some((message: any) => message.content?.includes?.('interruption'))) interruptionRequested.resolve()
+    if (first) {
+      firstRequest.resolve()
+      await allowToolCall.promise
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'slow-call', type: 'function', function: { name: 'slow_tool', arguments: '{}' } }] } : { role: 'assistant', content: 'finished' }
     res.write(`data: ${JSON.stringify({ id: 'response', object: 'chat.completion.chunk', created: 1, model: 'test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`)
@@ -29,24 +33,58 @@ test('full model loop handles interruption while tool is unresolved, then reques
     res.end('data: [DONE]\n\n')
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { toolDone.resolve(); server.closeAllConnections(); server.close() })
+  t.after(() => { allowToolCall.resolve(); toolDone.resolve(); server.closeAllConnections(); server.close() })
   const settings: AISettings = { id: 'test', protocol: 'openai-completions', baseUrl: `http://127.0.0.1:${(server.address() as any).port}/v1`, model: 'test-model', name: 'test', apiKey: 'test', maxTokens: 1000, maxContext: 10000, reasoning: 'off', timeoutSeconds: 10 }
   const tools: AgentTool[] = [{ name: 'slow_tool', label: 'slow', description: 'slow tool', parameters: { type: 'object', properties: {} }, execute: async () => { toolStarted.resolve(); await toolDone.promise; return { content: [{ type: 'text', text: 'slow-result' }], details: undefined } } }]
   const agent = new GroupAgent()
   const scope = { appId: 'app', kind: 'private' as const, target: 'user' }
-  const run = (text: string) => agent.enqueue(scope, { text }, async (history, signal, count, control) => { await generateReply(settings, history, signal, async () => tools, '', undefined, count, control); return [] })
+  const run = (text: string) => agent.enqueue(scope, { text }, async (history, signal, count, control) => {
+    await generateReply(settings, history, signal, async () => tools, '', undefined, count, control)
+    if (history.at(-1)?.role === 'system') completionHandled.resolve()
+    return []
+  })
+  return { agent, scope, run, requests, firstRequest, allowToolCall, toolStarted, toolDone, completionHandled }
+}
+
+test('the next request pairs a running tool result with its call before both queued messages', { timeout: 15000 }, async t => {
+  const { agent, run, requests, firstRequest, allowToolCall, toolDone, completionHandled } = await setupModel(t)
+  const original = run('original')
+  await firstRequest.promise
+  const second = run('second')
+  const third = run('third')
+  allowToolCall.resolve()
+  await Promise.all([original, second, third])
+  assert.equal(agent.error, null)
+  assert.equal(requests.length, 2)
+  const messages = requests[1].messages
+  assert.deepEqual(messages.map((message: { role: string }) => message.role), ['system', 'user', 'assistant', 'tool', 'user', 'user'])
+  assert.equal(messages[2].tool_calls[0].id, 'slow-call')
+  assert.equal(messages[3].tool_call_id, 'slow-call')
+  const receipt = JSON.parse(messages[3].content)
+  assert.equal(receipt.status, 'running')
+  assert.deepEqual([messages[4].content, messages[5].content], ['second', 'third'])
+  toolDone.resolve()
+  await completionHandled.promise
+  assert.equal(requests.length, 3)
+  const completion = requests[2].messages.at(-1)
+  assert.equal(completion.role, 'system')
+  assert.equal(JSON.parse(completion.content).taskId, receipt.taskId)
+  assert.equal(requests[2].messages.filter((message: { role: string }) => message.role === 'tool').length, 1)
+})
+
+test('full model loop handles interruption while tool is unresolved, then requests with tool result', { timeout: 15000 }, async t => {
+  const { agent, scope, run, requests, allowToolCall, toolStarted, toolDone, completionHandled } = await setupModel(t)
+  allowToolCall.resolve()
   const original = run('original')
   await toolStarted.promise
   const prompt = agent.context(scope)[0].message
   assert.ok(prompt?.role === 'system')
   assert.deepEqual(prompt.toolsAdded?.map(tool => tool.name), ['slow_tool'])
-  const interruption = run('interruption: 用户插话，应当优先回复用户')
-  await interruptionRequested.promise
+  await run('interruption: 用户插话，应当优先回复用户')
   assert.equal(requests.length, 2)
   assert.ok(requests[1].messages.some((message: any) => message.role === 'tool' && message.content.includes('running')))
   toolDone.resolve()
-  await Promise.all([original, interruption])
-  for (let attempt = 0; requests.length < 3 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 10))
+  await Promise.all([original, completionHandled.promise])
   assert.equal(requests.length, 3)
   const completion = requests[2].messages.at(-1)
   assert.equal(completion.role, 'system')
