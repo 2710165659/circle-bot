@@ -179,6 +179,7 @@
 
     - id: pwsh-local
       name: '@deepseek-ai/dsh-pwsh-local'
+      disabled: !!js process.platform !== 'win32'
 
     - id: fs-local
       name: '@deepseek-ai/dsh-fs-local'
