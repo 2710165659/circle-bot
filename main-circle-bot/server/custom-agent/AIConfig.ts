@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { defaultOptions, defaultMaxTokens, defaultContextWindow, reasoningLevels, type Reasoning, type ReasoningEfforts, type ModelOptions } from '../../shared/modelProfile.js'
-import { dataDirectory } from '../config/paths.js'
+import { providerDirectory } from '../config/paths.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -58,7 +58,7 @@ function nativeProfile(entry: AISettings) {
 
 export class AIConfig {
   entries: AISettings[] = []
-  readonly file = resolve(dataDirectory, 'config', 'ai.json')
+  readonly file = resolve(providerDirectory, 'ai.json')
 
   async load() {
     try {

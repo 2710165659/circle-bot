@@ -1,7 +1,7 @@
 import { memoryTools } from '../memory/tools.js'
 import { taskTools } from '../tasks/tools.js'
 import { dshTools } from '../../../shared/dshTools.js'
-import { dataDirectory } from '../../config/paths.js'
+import { providerDirectory } from '../../config/paths.js'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
@@ -67,8 +67,8 @@ export class MCPConfig {
   entries: MCPEntry[] = builtins()
   private providers: Providers = {}
 
-  constructor(directory = dataDirectory) {
-    this.file = resolve(directory, 'config', 'mcp.json')
+  constructor(directory?: string) {
+    this.file = resolve(directory ? resolve(directory, 'config') : providerDirectory, 'mcp.json')
   }
 
   async load() {

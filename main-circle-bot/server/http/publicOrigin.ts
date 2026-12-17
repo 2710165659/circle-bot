@@ -9,7 +9,7 @@ function configuredOrigin() {
 }
 
 export const publicOrigin = configuredOrigin()
-export const listenHost = publicOrigin?.protocol === 'http:' ? '0.0.0.0' : '127.0.0.1'
+export const listenHost = process.env.CIRCLE_LISTEN_HOST ?? (publicOrigin?.protocol === 'http:' ? '0.0.0.0' : '127.0.0.1')
 
 export function managementOrigin(host?: string) {
   if (!host) return
