@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { maxMemories, type Memory, type ModelTask } from '../../shared/conversationData.js'
+import { maxMemories, type ConversationMemory, type ModelTask } from '../../shared/conversationData.js'
 import { beijingTime } from '../../shared/beijingTime.js'
 import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
@@ -26,13 +26,15 @@ export class ConversationData {
     `)
   }
 
-  memories(scope: ConversationScope) {
-    return this.db.prepare(`SELECT id,content,updated_at AS updatedAt FROM memories
-      WHERE app_id=? AND kind=? AND target=? ORDER BY updated_at DESC,rowid DESC`).all(...key(scope)) as unknown as Memory[]
+  memories(scope: ConversationScope | { appId: string }) {
+    const filter = 'kind' in scope ? 'AND kind=? AND target=?' : ''
+    const args = 'kind' in scope ? key(scope) : [scope.appId]
+    return this.db.prepare(`SELECT id,kind,target,content,updated_at AS updatedAt FROM memories
+      WHERE app_id=? ${filter} ORDER BY updated_at DESC,rowid DESC`).all(...args) as unknown as ConversationMemory[]
   }
 
   modelMemories(scope: ConversationScope) {
-    return this.memories(scope).map(memory => ({ ...memory, updatedAt: beijingTime(memory.updatedAt) }))
+    return this.memories(scope).map(({ id, content, updatedAt }) => ({ id, content, updatedAt: beijingTime(updatedAt) }))
   }
 
   addMemory(scope: ConversationScope, content: string) {

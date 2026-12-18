@@ -76,14 +76,17 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
       tools, contacts: directory.list(bot.appId() ?? ''),
     })
   }
-  if (url.pathname === '/api/memories' || url.pathname === '/api/model-tasks') {
+  if (['/api/memories', '/api/model-tasks', '/api/scheduled-messages'].includes(url.pathname)) {
     const appId = bot.appId()
     if (url.searchParams.has('appId') && url.searchParams.get('appId') !== appId) return json(response, 409, { error: '机器人已切换，请刷新列表。' })
     const kind = url.searchParams.get('kind')
     const target = url.searchParams.get('target')
-    if (url.pathname === '/api/model-tasks' && !kind && !target) return json(response, 200, appId ? store.data.tasks({ appId }) : [])
-    if (!appId || !target || (kind !== 'group' && kind !== 'private')) return json(response, 400, { error: '请选择会话。' })
-    const scope = { appId, kind, target } as const
+    if (!appId) return json(response, 200, [])
+    if ((kind !== null || target !== null) && (!target || (kind !== 'group' && kind !== 'private'))) {
+      return json(response, 400, { error: '请选择会话。' })
+    }
+    const scope = kind && target ? { appId, kind, target } as const : { appId }
+    if (url.pathname === '/api/scheduled-messages') return json(response, 200, services.schedules.records(scope))
     return json(response, 200, url.pathname === '/api/memories' ? store.data.memories(scope) : store.data.tasks(scope))
   }
   if (url.pathname === '/api/trajectory' || url.pathname === '/api/trajectory/event') {

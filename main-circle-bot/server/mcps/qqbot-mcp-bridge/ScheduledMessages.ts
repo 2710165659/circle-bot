@@ -1,3 +1,4 @@
+import type { ScheduledMessage } from '../../../shared/conversationData.js'
 import { randomUUID } from 'node:crypto'
 import { beijingTime } from '../../../shared/beijingTime.js'
 import type { MessageStore, ConversationScope } from './MessageStore.js'
@@ -23,6 +24,15 @@ export class ScheduledMessages {
     this.store.db.prepare("INSERT INTO scheduled_messages VALUES (?,?,?,?,?,?,'pending',NULL)")
       .run(ref, scope.appId, scope.kind, scope.target, at, JSON.stringify(input.message))
     return { ok: true, ref, send_at: beijingTime(at) }
+  }
+
+  records(scope: ConversationScope | { appId: string }): ScheduledMessage[] {
+    const filter = 'kind' in scope ? 'AND kind=? AND target=?' : ''
+    const args = 'kind' in scope ? [scope.appId, scope.kind, scope.target] : [scope.appId]
+    const rows = this.store.db.prepare(`SELECT ref,kind,target,at,content,status,detail FROM scheduled_messages
+      WHERE app_id=? ${filter} ORDER BY status IN ('pending','sending') DESC,
+      CASE WHEN status IN ('pending','sending') THEN at ELSE -at END,ref`).all(...args) as unknown as (Job & Pick<ScheduledMessage, 'status' | 'detail'>)[]
+    return rows.map(row => ({ ...row, content: JSON.parse(row.content) }))
   }
 
   list(scope: ConversationScope, options: { limit?: number; after?: string }) {

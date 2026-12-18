@@ -49,7 +49,7 @@ const directory = new ConversationDirectory(store.db)
 const dsh = new DshIntegration(store.db, mcpConfig)
 const bot = createBot({ dsh, accountConfig: botConfig, aiConfig, botConfig: botRuntimeConfig, groupAgent, mcpConfig, schedules, skillLibrary, store, updates, mode: mode as EventMode })
 const dshWeb = new DshWebProxy(auth, mcpConfig)
-const server = createManagementServer({ dshWeb, assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
+const server = createManagementServer({ dshWeb, schedules, assets, auth, aiConfig, botRuntimeConfig, bot, botConfig, directory, groupAgent, mcpConfig, skillLibrary, store, updates })
 
 server.listen(port, process.argv.includes('--dev') ? '127.0.0.1' : '0.0.0.0', () => {
   bot.startEvents()

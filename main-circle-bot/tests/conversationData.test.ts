@@ -126,3 +126,25 @@ test('model context refreshes the base prompt, runtime rules and memory together
   const restored = new GroupAgent(undefined, contexts)
   assert.deepEqual(restored.context(group).map(entry => entry.message?.content ?? entry.text), ['prompt second', 'rules second', 'memory second', 'first', 'second'])
 })
+
+test('全部会话的记忆和定时消息按机器人隔离，单会话保留群聊与私聊边界', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const store = new ConversationData(db)
+  const schedules = new ScheduledMessages({ db } as MessageStore)
+  const app = { appId: group.appId }
+  const send_at = '2099-12-31T16:30:00Z'
+  for (const scope of [group, ...otherScopes]) {
+    store.addMemory(scope, scope.kind)
+    const job = schedules.create(scope, { send_at, message: { type: 'file', source: 'report.txt' } })
+    if (scope.kind === 'private') schedules.cancel(scope, job.ref)
+  }
+  assert.equal(store.memories(app).length, 3)
+  assert.equal(store.memories(group).length, 1)
+  assert.equal(store.memories(app).find(item => item.kind === 'private')?.target, 'same')
+  assert.equal(schedules.records(app).length, 3)
+  assert.equal(schedules.records(group).length, 1)
+  assert.equal(schedules.records(app).at(-1)?.status, 'cancelled')
+  assert.deepEqual(schedules.records(otherScopes[0])[0].content, { type: 'file', source: 'report.txt' })
+  assert.equal(schedules.list(otherScopes[0], {}).tasks.length, 0)
+})

@@ -2,18 +2,20 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { contactDisplayName, type ConversationContact } from '../../../shared/ConversationContact.js'
 import { beijingOffset, beijingTime } from '../../../shared/beijingTime.js'
-import { maxMemories, maxMemoryLength, type Memory, type ModelTask } from '../../../shared/conversationData.js'
+import { maxMemories, maxMemoryLength, type ConversationMemory, type ModelTask, type ScheduledMessage } from '../../../shared/conversationData.js'
 import { errorText, request } from '../api/request.js'
 import { conversationContacts } from '../api/settings.js'
 import PageAdd from '../components/PageAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import NavIcon from '../components/NavIcon.vue'
 
-const props = defineProps<{ page: 'memories' | 'tasks' }>()
+const props = defineProps<{ page: 'memories' | 'tasks' | 'schedules' }>()
 const tasksPage = computed(() => props.page === 'tasks')
+const schedulesPage = computed(() => props.page === 'schedules')
 const appId = ref<string>()
 const contacts = ref<ConversationContact[]>([])
-const memories = ref<Memory[]>([])
+const memories = ref<ConversationMemory[]>([])
+const schedules = ref<ScheduledMessage[]>([])
 const tasks = ref<ModelTask[]>([])
 const selected = ref('')
 const status = ref('')
@@ -21,17 +23,19 @@ const error = ref('')
 const loading = ref(true)
 const dialog = ref<HTMLDialogElement>()
 type Draft = { appId?: string; conversation: string; deleting: boolean } & (
-  { memory?: Memory; content: string } | { task?: ModelTask; time: string; prompt: string }
+  { memory?: ConversationMemory; content: string } | { task?: ModelTask; time: string; prompt: string }
 )
 const draft = ref<Draft>()
 const busy = ref(false)
 const localError = ref('')
-const states = { pending: '待执行', running: '执行中', completed: '已执行', failed: '失败' }
+const taskStates = { pending: '待执行', running: '执行中', completed: '已执行', failed: '失败' }
+const deliveryStates = { pending: '待发送', sending: '发送中', sent: '已发送', cancelled: '已取消', failed: '失败' }
+const states = computed(() => schedulesPage.value ? deliveryStates : taskStates)
+const deliveries = computed(() => schedules.value.filter(item => !status.value || item.status === status.value))
 const filtered = computed(() => tasks.value.filter(task => !status.value || task.status === status.value))
 const key = (kind: string, target: string) => new URLSearchParams({ kind, target }).toString()
 const names = computed(() => new Map(contacts.value.map(contact => [key(contact.kind, contact.id),
   (contact.kind === 'group' ? '群聊 · ' : '私聊 · ') + contactDisplayName(contact)])))
-const conversation = computed(() => selected.value || (tasksPage.value ? '' : names.value.keys().next().value ?? ''))
 const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium' })
 let revision = 0
 let timer: ReturnType<typeof setInterval>
@@ -43,6 +47,7 @@ async function load(refreshContacts = false) {
       const result = await conversationContacts()
       if (current !== revision) return
       if (appId.value !== result.appId) {
+        schedules.value = []
         tasks.value = []
         memories.value = []
         appId.value = result.appId
@@ -53,17 +58,21 @@ async function load(refreshContacts = false) {
         return
       }
     }
-    const params = new URLSearchParams(conversation.value)
+    const params = new URLSearchParams(selected.value)
     if (appId.value) params.set('appId', appId.value)
-    if (tasksPage.value && appId.value) {
-      const result = await request<ModelTask[]>('/api/model-tasks?' + params)
-      if (current === revision) tasks.value = result
-    } else if (conversation.value) {
-      const result = await request<Memory[]>('/api/memories?' + params)
-      if (current === revision) memories.value = result
-    } else {
+    if (!appId.value) {
       memories.value = []
       tasks.value = []
+      schedules.value = []
+    } else if (schedulesPage.value) {
+      const result = await request<ScheduledMessage[]>('/api/scheduled-messages?' + params)
+      if (current === revision) schedules.value = result
+    } else if (tasksPage.value) {
+      const result = await request<ModelTask[]>('/api/model-tasks?' + params)
+      if (current === revision) tasks.value = result
+    } else {
+      const result = await request<ConversationMemory[]>('/api/memories?' + params)
+      if (current === revision) memories.value = result
     }
     if (current === revision) error.value = ''
   } catch (cause) {
@@ -76,12 +85,12 @@ function taskTime(timestamp: number) {
   return beijingTime(timestamp).slice(0, 19)
 }
 
-async function open(item?: ModelTask | Memory, deleting = false) {
-  const scope = { appId: appId.value, conversation: conversation.value, deleting }
+async function open(item?: ModelTask | ConversationMemory, deleting = false) {
+  const scope = { appId: appId.value, conversation: item ? key(item.kind, item.target) : selected.value, deleting }
   if (item && 'content' in item) {
     draft.value = { ...scope, memory: item, content: item.content }
   } else if (item) {
-    draft.value = { ...scope, task: item, conversation: key(item.kind, item.target), time: taskTime(item.dueAt), prompt: item.prompt }
+    draft.value = { ...scope, task: item, time: taskTime(item.dueAt), prompt: item.prompt }
   } else {
     draft.value = tasksPage.value ? { ...scope, time: '', prompt: '' } : { ...scope, content: '' }
   }
@@ -124,7 +133,9 @@ async function submit() {
   finally { busy.value = false }
 }
 
-watch([selected, () => props.page], () => {
+watch([selected, () => props.page], ([, page], [, previous]) => {
+  if (page !== previous) status.value = ''
+  schedules.value = []
   dialog.value?.close()
   memories.value = []
   tasks.value = []
@@ -143,23 +154,23 @@ onUnmounted(() => { revision++; clearInterval(timer) })
   <Teleport defer to="#page-actions">
     <button class="btn btn-ghost btn-sm btn-square" aria-label="刷新列表" :disabled="loading" @click="load(true)"><NavIcon name="refresh" /></button>
   </Teleport>
-  <PageAdd :label="tasksPage ? '添加定时任务' : '添加记忆'" :disabled="!contacts.length || busy || loading || !!error || (!tasksPage && memories.length >= maxMemories)" @click="open()" />
+  <PageAdd v-if="!schedulesPage" :label="tasksPage ? '添加定时任务' : '添加记忆'" :disabled="!contacts.length || busy || loading || !!error || (!!selected && !tasksPage && memories.length >= maxMemories)" @click="open()" />
   <SettingsPage :error="error" :loading="loading">
-    <div v-if="contacts.length || tasksPage" class="flex min-w-0 flex-wrap items-center gap-3">
-      <select :value="conversation" class="select min-w-0 flex-1 sm:max-w-80" aria-label="选择会话" @change="selected = ($event.target as HTMLSelectElement).value">
-        <option v-if="tasksPage" value="">全部会话</option>
+    <div class="flex min-w-0 flex-wrap items-center gap-3">
+      <select v-model="selected" class="select min-w-0 flex-1 sm:max-w-80" aria-label="选择会话">
+        <option value="">全部会话</option>
         <option v-for="[id, name] in names" :key="id" :value="id">{{ name }}</option>
       </select>
-      <select v-if="tasksPage" v-model="status" class="select w-32" aria-label="任务状态">
+      <select v-if="tasksPage || schedulesPage" v-model="status" class="select w-32" :aria-label="schedulesPage ? '发送状态' : '任务状态'">
         <option value="">全部状态</option>
         <option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option>
       </select>
-      <span v-else-if="!loading && !error" class="text-sm text-base-content/65">{{ memories.length }} / {{ maxMemories }} 条</span>
+      <span v-else-if="!loading && !error" class="text-sm text-base-content/65">{{ memories.length }}<template v-if="selected"> / {{ maxMemories }}</template> 条</span>
     </div>
     <ul v-if="!loading && !error" class="surface-panel divide-y divide-base-300">
       <li v-for="task in filtered" :key="task.id" class="grid gap-2 p-5 wrap-anywhere">
         <div class="flex flex-wrap items-center gap-2 text-sm">
-          <span class="badge badge-soft max-sm:mr-auto" :class="{ 'badge-success': task.status === 'completed', 'badge-error': task.status === 'failed', 'badge-primary': task.status === 'running' }">{{ states[task.status] }}</span>
+          <span class="badge badge-soft max-sm:mr-auto" :class="{ 'badge-success': task.status === 'completed', 'badge-error': task.status === 'failed', 'badge-primary': task.status === 'running' }">{{ taskStates[task.status] }}</span>
           <span class="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">{{ names.get(key(task.kind, task.target)) ?? task.target }}</span>
           <button v-if="task.status === 'pending'" class="btn btn-sm btn-ghost text-primary" :disabled="busy" @click="open(task)">编辑</button>
           <button v-if="task.status !== 'running'" class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(task, true)">删除</button>
@@ -170,7 +181,18 @@ onUnmounted(() => { revision++; clearInterval(timer) })
         </div>
         <p v-if="task.error" class="text-sm text-error">{{ task.error }}</p>
       </li>
+      <li v-for="item in deliveries" :key="item.ref" class="grid min-w-0 gap-2 p-5 wrap-anywhere">
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <span class="badge badge-soft" :class="{ 'badge-success': item.status === 'sent', 'badge-error': item.status === 'failed', 'badge-primary': item.status === 'sending' }">{{ deliveryStates[item.status] }}</span>
+          <span class="min-w-0 flex-1">{{ names.get(key(item.kind, item.target)) ?? item.target }}</span>
+        </div>
+        <p v-if="item.content.type === 'text'" class="whitespace-pre-wrap">{{ item.content.text }}</p>
+        <p v-else>{{ item.content.type === 'image' ? '图片' : '文件' }} · {{ item.content.source }}</p>
+        <p class="text-xs text-base-content/70">计划发送时间 {{ date.format(item.at) }}</p>
+        <p v-if="item.detail" class="text-sm text-error">{{ item.detail }}</p>
+      </li>
       <li v-for="memory in memories" :key="memory.id" class="grid gap-2 p-5">
+        <p v-if="!selected" class="text-sm text-base-content/70 wrap-anywhere">{{ names.get(key(memory.kind, memory.target)) ?? memory.target }}</p>
         <p class="whitespace-pre-wrap wrap-anywhere">{{ memory.content }}</p>
         <div class="flex items-center gap-2">
           <span class="min-w-0 flex-1 text-xs text-base-content/70">更新于 {{ date.format(memory.updatedAt) }}</span>
@@ -178,7 +200,7 @@ onUnmounted(() => { revision++; clearInterval(timer) })
           <button class="btn btn-sm btn-ghost shrink-0 text-error" :disabled="busy" @click="open(memory, true)">删除</button>
         </div>
       </li>
-      <li v-if="!filtered.length && !memories.length" class="p-6 text-sm text-base-content/70">{{ !contacts.length ? '暂无会话' : tasksPage ? '暂无符合条件的定时任务' : '此会话暂无记忆' }}</li>
+      <li v-if="!filtered.length && !memories.length && !deliveries.length" class="p-6 text-sm text-base-content/70">{{ !contacts.length ? '暂无会话' : tasksPage ? '暂无符合条件的定时任务' : schedulesPage ? '暂无符合条件的定时消息' : '暂无记忆' }}</li>
     </ul>
   </SettingsPage>
   <dialog ref="dialog" class="modal" aria-labelledby="editor-title" @close="draft = undefined" @cancel="busy && $event.preventDefault()">
@@ -186,7 +208,13 @@ onUnmounted(() => { revision++; clearInterval(timer) })
       <template v-if="'content' in draft">
         <h2 id="editor-title" class="mb-5 text-lg font-semibold">{{ draft.deleting ? '删除记忆' : draft.memory ? '编辑记忆' : '添加记忆' }}</h2>
         <fieldset class="grid min-w-0 gap-4" :disabled="busy">
-          <p class="text-sm wrap-anywhere">{{ names.get(draft.conversation) }}</p>
+          <p v-if="draft.memory" class="text-sm wrap-anywhere">{{ names.get(draft.conversation) ?? draft.memory.target }}</p>
+          <label v-else class="field-label">所属会话
+            <select v-model="draft.conversation" class="select w-full min-w-0" required>
+              <option disabled value="">选择群聊或私聊</option>
+              <option v-for="[id, name] in names" :key="id" :value="id">{{ name }}</option>
+            </select>
+          </label>
           <template v-if="draft.deleting">
             <p class="max-h-40 overflow-auto rounded-box bg-base-200 p-3 text-sm whitespace-pre-wrap wrap-anywhere">{{ draft.content }}</p>
             <p>确定删除这条记忆？</p>

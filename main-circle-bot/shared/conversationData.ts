@@ -7,6 +7,21 @@ export interface Memory {
   updatedAt: number
 }
 
+export interface ConversationMemory extends Memory {
+  kind: 'group' | 'private'
+  target: string
+}
+
+export interface ScheduledMessage {
+  kind: 'group' | 'private'
+  target: string
+  ref: string
+  content: { type: 'text'; text: string } | { type: 'image' | 'file'; source: string }
+  at: number
+  status: 'pending' | 'sending' | 'sent' | 'cancelled' | 'failed'
+  detail: string | null
+}
+
 export interface ModelTask {
   kind: 'group' | 'private'
   target: string
