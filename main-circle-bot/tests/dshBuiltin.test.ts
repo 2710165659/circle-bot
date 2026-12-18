@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MCPConfig } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
-import { connectRemote, listTools, MCPRuntime } from '../server/mcps/qqbot-mcp-bridge/MCPRuntime.js'
-import { dshConnection } from '../server/mcps/dsh/connection.js'
+import { dshConnection, dshToken } from '../server/mcps/dsh/connection.js'
 
 test('DSH is builtin with seven tools and no stored connection secrets', () => {
   const config = new MCPConfig()
@@ -13,6 +12,6 @@ test('DSH is builtin with seven tools and no stored connection secrets', () => {
   assert.equal(entry.catalog?.length, 7)
   assert.equal(entry.url, undefined)
   assert.equal(entry.headers, undefined)
-  assert.equal(dshConnection([], entry)?.base.port, process.env.DSH_PORT)
-  assert.equal(JSON.stringify(config.publicSettings()).includes(process.env.CIRCLE_DSH_API_TOKEN!), false)
+  assert.equal(dshConnection([], entry)?.base.port, process.env.DSH_PORT ?? '47999')
+  assert.equal(JSON.stringify(config.publicSettings()).includes(dshToken()), false)
 })

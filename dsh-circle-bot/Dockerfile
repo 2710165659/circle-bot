@@ -29,5 +29,8 @@ RUN set -eu; \
     chsrc set npm npmmirror; \
     chsrc set pip tuna
 COPY --from=plugins /opt/dsh /opt/dsh
+ENV TZ=Asia/Shanghai DSH_HOME=/data/dsh-home CIRCLE_DATA_DIR=/data
+RUN ln -snf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && echo Asia/Shanghai > /etc/timezone
 WORKDIR /workspace
+HEALTHCHECK --interval=30s --start-period=60s --start-interval=3s --timeout=5s --retries=3 CMD ["node", "/opt/dsh/healthcheck.mjs"]
 CMD ["sh", "/opt/dsh/docker-entrypoint.sh"]

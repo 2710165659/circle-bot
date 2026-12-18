@@ -30,7 +30,7 @@ export class DshIntegration {
 
   private async request<T>(path: string, body: unknown, entry?: MCPEntry): Promise<T> {
     const connection = this.connection(entry)
-    if (!connection) throw new Error('Configure CIRCLE_DSH_URL and CIRCLE_DSH_API_TOKEN to connect DSH.')
+    if (!connection) throw new Error('Missing DSH endpoint.')
     const response = await fetch(new URL(path, connection.base), {
       method: 'POST', headers: { ...connection.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(30000)]),

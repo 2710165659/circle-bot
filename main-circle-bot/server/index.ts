@@ -1,6 +1,7 @@
 import { ModelContextStore } from './storage/ModelContextStore.js'
 import './config/paths.js'
 import { DshWebProxy } from './http/DshWebProxy.js'
+import { dshToken } from './mcps/dsh/connection.js'
 import { DshIntegration } from './mcps/dsh/DshIntegration.js'
 import type { EventMode } from '../shared/ManagementStatus.js'
 import { AIConfig } from './custom-agent/AIConfig.js'
@@ -25,6 +26,7 @@ const port = Number(process.env.CIRCLE_UI_PORT ?? 3000)
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid CIRCLE_UI_PORT')
 
 const assets = process.argv.includes('--dev') ? new Map() : await loadWebAssets()
+dshToken()
 const auth = new ManagementAuth()
 await auth.load()
 

@@ -1,6 +1,6 @@
 # Circle API
 
-为 [Circle Bot 主服务](../../main-circle-bot/README.md) 提供 DSH 工作区、会话与任务接口。HTTP 和 WebSocket 使用 `CIRCLE_DSH_API_TOKEN` 校验 Bearer 请求。管理台通过受控代理打开原生网页。
+为 [Circle Bot 主服务](../../main-circle-bot/README.md) 提供 DSH 工作区、会话与任务接口。HTTP 和 WebSocket 使用主服务自动生成并持久化的内部令牌校验 Bearer 请求。管理台通过受控代理打开原生网页。
 
 ## 请求
 

@@ -29,7 +29,7 @@ export async function connectRemote(entry: MCPEntry) {
   const client = new Client({ name: 'circle-bot', version: '1.0.0' })
   if (entry.id === 'dsh' && entry.transport === 'builtin') {
     const connection = dshConnection([])
-    if (!connection) throw new Error('Configure DSH_PORT and CIRCLE_DSH_API_TOKEN.')
+    if (!connection) throw new Error('Missing DSH endpoint.')
     entry = { ...entry, transport: 'stream_http', url: new URL('/mcp/circle-bot', connection.base).href, headers: connection.headers }
   }
   const requestInit = { headers: entry.headers }

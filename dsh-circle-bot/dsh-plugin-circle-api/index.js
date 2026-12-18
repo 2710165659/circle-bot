@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { installApiAuth, tokenValidator } from './auth.js'
@@ -5,11 +7,10 @@ import { CircleSessions } from './sessions.js'
 import { registerApi } from './routes.js'
 
 export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry']
-export const Config = z.object({ token: z.string().default(''), home: z.string().default('') })
+export const Config = z.object({ home: z.string().default('') })
 
 export function apply(ctx, config) {
-  const token = config.token || process.env.CIRCLE_DSH_API_TOKEN
-  if (!token?.trim()) throw new Error('Configure CIRCLE_DSH_API_TOKEN before enabling the Circle API plugin.')
+  const token = readFileSync(join(process.env.CIRCLE_DATA_DIR, 'config', 'dsh-token'), 'utf8').trim()
   const valid = tokenValidator(token)
   const authorize = ({ headers }) => valid(headers) ? 'anonymous' : 'deny'
   function browserEntry() {

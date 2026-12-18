@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 
 export function tokenValidator(token) {
-  if (!token?.trim()) throw new Error('CIRCLE_DSH_API_TOKEN is required to protect DSH Web.')
+  if (!token?.trim()) throw new Error('A nonempty token is required to protect DSH Web.')
   const expected = Buffer.from(`Bearer ${token}`)
   return headers => {
     const header = headers instanceof Headers ? headers.get('authorization') : headers.authorization
