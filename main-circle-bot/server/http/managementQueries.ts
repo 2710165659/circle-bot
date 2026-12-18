@@ -1,5 +1,5 @@
 import { json } from './http.js'
-import { messageActivity, tokenActivity } from '../storage/messageActivity.js'
+import { messageActivity, tokenActivity, week } from '../storage/messageActivity.js'
 import { imageUrl } from '../../shared/imageUrl.js'
 import { contextReferences, trajectoryContext } from '../custom-agent/trajectoryContext.js'
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
@@ -27,6 +27,12 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
     return
   }
   if (url.pathname === '/api/bots') return json(response, 200, { bots: botConfig.list() })
+  if (url.pathname === '/api/dsh/tokens') {
+    const appId = bot.appId()
+    if (!appId || url.searchParams.get('appId') !== appId) return json(response, 409, { error: '机器人已切换，请刷新列表。' })
+    try { return json(response, 200, await services.dsh.tokens(appId, week(Date.now()).dates)) }
+    catch { return json(response, 503, { error: '暂时无法获取 DSH 用量。' }) }
+  }
   if (url.pathname === '/api/status') {
     const status = await bot.getStatus(url.searchParams.get('refresh') === '1')
     const now = Date.now()

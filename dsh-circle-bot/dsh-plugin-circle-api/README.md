@@ -13,6 +13,7 @@
 | `sessions/create` | `source`、可选 `idempotencyKey` | 新建会话，同键重试复用原结果 |
 | `sessions/list` | `workspaceId`、`cursor`、`limit` | 分页读取会话 |
 | `sessions/interrupt` | `sessionId` | 清理排队请求并中断当前轮和会话后台任务 |
+| `tokens` | `appId`、七个北京时间日期 `dates` | 统计机器人工作区每天的模型用量 |
 | `tasks/read` | `sessionId`、`requestId` | 查询对应轮次的状态与回复 |
 | `workspace/list` | `source`、可选 `path` | 列出目录 |
 | `workspace/read` | `source`、`path` | 读取字节和可用的文本内容 |

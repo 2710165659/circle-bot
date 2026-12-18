@@ -4,7 +4,7 @@ import { beijingOffsetMs } from '../../shared/beijingTime.js'
 
 const day = 86_400_000
 
-function week(now: number) {
+export function week(now: number) {
   const start = Math.floor((now + beijingOffsetMs) / day) * day - beijingOffsetMs - 6 * day
   const dates = Array.from({ length: 7 }, (_, index) => new Date(start + index * day + beijingOffsetMs).toISOString().slice(0, 10))
   return { start, dates }

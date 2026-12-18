@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { createSchema, listSchema, taskSchema, sourceSchema } from './sessions.js'
 
-export function registerApi(webServer, sessions, authorize, browserEntry) {
+export function registerApi(webServer, sessions, authorize, browserEntry, tokens) {
   const routes = [
+    ['/circle-api/tokens', z.strictObject({ appId: sourceSchema.shape.appId, dates: z.array(z.iso.date()).length(7) }), tokens],
     ['/circle-api/sessions/interrupt', z.strictObject({ sessionId: z.string().min(1) }), args => sessions.interrupt(args)],
     ['/circle-api/browser/session', { parse: () => ({}) }, browserEntry],
     ['/circle-api/conversations/ensure', z.strictObject({ source: sourceSchema }), args => sessions.ensureWorkspace(args.source)],

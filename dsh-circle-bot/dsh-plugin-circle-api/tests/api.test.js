@@ -6,6 +6,7 @@ import { mkdtemp, rm, readdir, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { installApiAuth } from '../auth.js'
+import { createTokenActivity, tokenProjection } from '../tokens.js'
 import { CircleSessions } from '../sessions.js'
 
 test('API auth protects every HTTP path and WebSocket upgrade and restores listener', async t => {
@@ -114,4 +115,38 @@ test('inbox claims remain pending until the matching turn and only explicit remo
   assert.equal((await read('a')).completed, false)
   assert.equal((await read('b')).status, 'cancelled')
   assert.equal((await read('b')).completed, true)
+})
+
+test('DSH 用量按北京时间和机器人汇总，排除继承事件，重试单独计数', async () => {
+  const time = Date.parse('2026-12-18T16:00:00Z')
+  const usage = { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3, cacheWriteTokens: 1 }
+  const data = { turn: 1, step: 1, usage }
+  const events = [
+    { type: 'assistant/message', time, data },
+    { type: 'assistant/attempt', time: time - 1, data: { turn: 1, step: 1, stream: [{ type: 'chunk', chunk: { type: 'usage', usage } }] } },
+    { type: 'assistant/message', time, data },
+    { type: 'llm/retry-started', time, data: { turn: 1, step: 1 } },
+    { type: 'assistant/message', time, data },
+  ]
+  const state = events.reduce((state, event, seq) => tokenProjection.apply(state, { ...event, seq }), tokenProjection.init({}, 1))
+  tokenProjection.stateSchema.parse(state)
+  const home = tmpdir()
+  const read = []
+  const records = ['group-123-a', 'private-123-a', 'group-1234-a'].map(id => ({ header: { id, cwd: join(home, 'chat', id) }, revision: 'v1' }))
+  const live = { id: records[0].header.id, header: records[0].header }
+  const ctx = {
+    sessionPersistence: { list: async () => records },
+    sessions: { list: () => [live], get: id => id === live.id ? live : undefined },
+    sessionQuery: { observeSession: async id => ({
+      revision: 'v1', data: { getStates: () => ({ states: { [tokenProjection.key]: state } }) },
+      [Symbol.dispose]() { read.push(id) },
+    }) },
+  }
+  const tokens = createTokenActivity(ctx, home, { stateOf: () => state })
+  const query = { appId: '123', dates: ['2026-12-18', '2026-12-19'] }
+  const days = await tokens(query)
+  assert.deepEqual(await tokens(query), days)
+  assert.deepEqual(read, ['private-123-a'])
+  assert.equal(days[0].total, 0)
+  assert.deepEqual(days[1], { date: '2026-12-19', input: 40, output: 20, cacheRead: 12, cacheWrite: 4, requests: 4, total: 76 })
 })

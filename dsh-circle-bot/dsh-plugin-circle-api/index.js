@@ -3,13 +3,15 @@ import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { installApiAuth, tokenValidator } from './auth.js'
+import { createTokenActivity, tokenProjection } from './tokens.js'
 import { CircleSessions } from './sessions.js'
 import { registerApi } from './routes.js'
 
-export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry', 'jobs']
+export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry', 'jobs', 'sessionProjections', 'sessionPersistence', 'sessions']
 export const Config = z.object({ home: z.string().default('') })
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
+  const projection = await ctx.sessionProjections.register(tokenProjection)
   const token = readFileSync(join(process.env.CIRCLE_DATA_DIR, 'config', 'dsh-token'), 'utf8').trim()
   const valid = tokenValidator(token)
   const authorize = ({ headers }) => valid(headers) ? 'anonymous' : 'deny'
@@ -21,6 +23,7 @@ export function apply(ctx, config) {
     return { url: entry.url }
   }
   const sessions = new CircleSessions(ctx, config.home || process.env.DSH_HOME)
+  const tokens = createTokenActivity(ctx, sessions.home, projection)
   class CircleSessionService extends Service {
     constructor() { super(ctx, 'circleSessions') }
     authorize(request) { return authorize(request) }
@@ -34,7 +37,7 @@ export function apply(ctx, config) {
   }
   ctx.effect(() => {
     const restoreAuth = installApiAuth(ctx.webServer.server, token)
-    const disposeRoutes = registerApi(ctx.webServer, sessions, authorize, browserEntry)
+    const disposeRoutes = registerApi(ctx.webServer, sessions, authorize, browserEntry, tokens)
     return () => { disposeRoutes(); restoreAuth() }
   })
   ctx.plugin(CircleSessionService)

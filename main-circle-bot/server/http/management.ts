@@ -2,6 +2,7 @@ import { BotQrConnections } from './BotQrConnections.js'
 import { managementQueries } from './managementQueries.js'
 import type { ScheduledMessages } from '../mcps/qqbot-mcp-bridge/ScheduledMessages.js'
 import { configurationRoutes } from './configurationRoutes.js'
+import type { DshIntegration } from '../mcps/dsh/DshIntegration.js'
 import type { DshWebProxy } from './DshWebProxy.js'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -20,6 +21,7 @@ import type { ManagementAuth } from './ManagementAuth.js'
 import type { LiveUpdates } from './LiveUpdates.js'
 
 export interface ManagementServices {
+  dsh: DshIntegration
   dshWeb: DshWebProxy
   schedules: ScheduledMessages
   assets: Awaited<ReturnType<typeof loadWebAssets>>

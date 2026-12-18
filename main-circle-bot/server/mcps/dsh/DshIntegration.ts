@@ -1,3 +1,4 @@
+import type { TokenDay } from '../../../shared/ManagementStatus.js'
 import { dshConnection } from './connection.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
@@ -38,6 +39,15 @@ export class DshIntegration {
     const result = await response.json() as T & { error?: string }
     if (!response.ok) throw new Error(`DSH API ${response.status}: ${result.error ?? response.statusText}`)
     return result
+  }
+
+  async tokens(appId: string, dates: string[]) {
+    const days = await this.request<TokenDay[]>('/circle-api/tokens', { appId, dates })
+    if (!Array.isArray(days) || days.length !== dates.length || days.some((day, index) => day.date !== dates[index] ||
+      ![day.input, day.output, day.cacheRead, day.cacheWrite, day.total, day.requests].every(value => Number.isSafeInteger(value) && value >= 0))) {
+      throw new Error('Invalid DSH token statistics.')
+    }
+    return days
   }
 
   ensure(scope: ConversationScope, entry?: MCPEntry) {

@@ -36,7 +36,7 @@ const step = computed(() => {
       <dd>{{ today[metric.key].toLocaleString('zh-CN') }}</dd>
     </div>
   </dl>
-  <TokenOverview :key="status.appId ?? ''" :days="status.tokens" />
+  <TokenOverview :key="status.appId ?? ''" :app-id="status.appId" :days="status.tokens" />
   <div class="overview-grid">
     <section class="surface-panel p-5 sm:p-6">
       <header class="flex flex-wrap items-center justify-between gap-3">

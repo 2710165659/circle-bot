@@ -13,6 +13,7 @@
     "auth.js",
     "sessions.js",
     "taskResult.js",
+    "tokens.js",
     "routes.js",
     "cordis.patch.yml",
     "README.md"
