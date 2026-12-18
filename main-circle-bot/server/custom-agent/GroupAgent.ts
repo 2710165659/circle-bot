@@ -61,7 +61,11 @@ export class GroupAgent {
     return this.#groups.get(sessionKey(scope))?.history ?? this.contexts?.read(scope) ?? []
   }
   isRunning(scope: ConversationScope) { return this.#groups.get(sessionKey(scope))?.running ?? false }
+  archive(scope: ConversationScope, reason: 'new' | 'compact') {
+    this.contexts?.archive(scope, reason, this.context(scope))
+  }
   cancel(scope: ConversationScope, clearHistory = true) {
+    if (clearHistory) this.archive(scope, 'new')
     const session = this.#groups.get(sessionKey(scope))
     session?.controller.abort(new Error(clearHistory ? 'Conversation reset by /new.' : 'Conversation stopped by /stop.'))
     session?.interrupt?.()

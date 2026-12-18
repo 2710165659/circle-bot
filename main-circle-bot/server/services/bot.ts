@@ -192,6 +192,8 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
             prompt: '概括这段对话，保留用户偏好、已有结论、待办事项与后续需要的消息引用。只返回摘要。', trajectory,
           })
           if (!summary.trim() || summary === '[[NO_REPLY]]') throw new Error('摘要为空。')
+          signal.throwIfAborted()
+          groupAgent.archive(scope, 'compact')
         } catch (error) {
           trajectory.failure(error, signal)
           if (!signal.aborted) await bridge.send({ text: '压缩对话失败，已保留原上下文。' })
@@ -199,7 +201,11 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
         }
         await bridge.send({ text: '已压缩当前对话。' }).catch(() => { if (!signal.aborted) groupAgent.error = '对话已压缩，确认消息发送失败。' })
         return [{ role: 'user', text: `此前对话摘要：\n${summary}`, timestamp: Date.now() }]
-      }, clearsContext)
+      }, clearsContext).catch(error => {
+        groupAgent.error = error instanceof Error ? error.message : String(error)
+        const bridge = createBridge(new AbortController().signal)
+        return bridge.send({ text: '开启新对话失败，请检查模型历史存储。' }).catch(() => {})
+      })
       return
     }
     const selected = selectedBot()

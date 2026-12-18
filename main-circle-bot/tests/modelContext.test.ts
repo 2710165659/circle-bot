@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import { generateReply } from '../server/custom-agent/generateReply.js'
@@ -36,9 +39,11 @@ test('Claude 和 Gemini 分段接收提示词，定时发送回执保留在用�
   }
 })
 
-test('QQ and other MCP calls remain ordinary paired model messages after restore', async () => {
+test('QQ and other MCP calls remain ordinary paired model messages after restore', async t => {
   const db = new DatabaseSync(':memory:')
-  const store = new ModelContextStore(db)
+  const directory = await mkdtemp(join(tmpdir(), 'circle-history-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = new ModelContextStore(db, directory)
   const scope = { appId: 'app', kind: 'private' as const, target: 'user' }
   const agent = new GroupAgent(undefined, store)
   const messages: Message[] = [
@@ -51,7 +56,23 @@ test('QQ and other MCP calls remain ordinary paired model messages after restore
   assert.equal(restored.context(scope).some(entry => entry.text === 'hello'), false)
   restored.cancel(scope, false)
   assert.equal(store.read(scope)?.length, 3)
+  assert.deepEqual(await readdir(directory), [])
+  const prior = store.read(scope)
+  restored.reset()
   restored.cancel(scope)
   assert.deepEqual(store.read(scope), [])
+  const files = await readdir(directory)
+  assert.equal(files.length, 1)
+  const snapshot = JSON.parse(await readFile(join(directory, files[0]), 'utf8'))
+  assert.equal(snapshot.reason, 'new')
+  assert.deepEqual(snapshot.scope, scope)
+  assert.deepEqual(snapshot.entries, prior)
+  const blocked = join(directory, 'file')
+  await writeFile(blocked, 'occupied')
+  store.write(scope, prior!)
+  const failing = new GroupAgent(undefined, new ModelContextStore(db, blocked))
+  await assert.rejects(failing.command(scope, async () => [], true))
+  assert.deepEqual(failing.context(scope), prior)
+  assert.deepEqual(store.read(scope), prior)
   db.close()
 })

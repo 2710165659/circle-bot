@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +17,7 @@ test('定时消息发送后按会话通知模型，发送失败不通知，模�
   const directory = await mkdtemp(join(tmpdir(), 'circle-delivery-'))
   const store = new MessageStore(directory)
   const schedules = new ScheduledMessages(store)
-  const contexts = new ModelContextStore(store.db)
+  const contexts = new ModelContextStore(store.db, join(directory, 'history'))
   const groupAgent = new GroupAgent(undefined, contexts)
   const group = { appId: '123', kind: 'group' as const, target: 'chat' }
   const privateChat = { ...group, kind: 'private' as const }
@@ -59,7 +59,7 @@ test('定时消息发送后按会话通知模型，发送失败不通知，模�
   const bot = createBot({
     accountConfig: { active: { appId: group.appId, clientSecret: 'test', account: { id: 'bot' } } },
     aiConfig: { get: () => model },
-    botConfig: { resolve: (kind: string) => kind === 'group' ? selected : undefined },
+    botConfig: { resolve: (kind: string) => kind === 'group' ? selected : undefined, commandEnabled: () => true },
     dsh: { start() {}, stop() {}, ensure: async () => ({ path: directory }) },
     skillLibrary: { mountWorkspace: async () => [{ name: 'demo', path: 'skills/demo/SKILL.md' }] },
     mcpConfig: new MCPConfig(), updates: { publish() {} }, mode: 'off',
@@ -123,4 +123,17 @@ test('定时消息发送后按会话通知模型，发送失败不通知，模�
   assert.equal(question.text, '<@you> 刚刚发了什么？')
   assert.equal(question.hint, undefined)
   assert.equal(sends, 4)
+  const prior = contexts.read(group)
+  incoming({
+    kind: 'group', targetOpenId: group.target, senderOpenId: 'user', mentionsBot: true,
+    message: { id: 'compact', group_openid: group.target, author: { member_openid: 'user' }, content: '/compact', timestamp: new Date().toISOString() },
+  })
+  await t.waitFor(() => assert.equal(groupAgent.isRunning(group), false))
+  const archives = join(directory, 'history')
+  const [archive] = await readdir(archives)
+  const snapshot = JSON.parse(await readFile(join(archives, archive), 'utf8'))
+  assert.equal(snapshot.reason, 'compact')
+  assert.deepEqual(snapshot.entries, prior)
+  assert.deepEqual(contexts.read(group)?.map(item => item.text), ['此前对话摘要：\n已记录'])
+  assert.equal(sends, 5)
 })
