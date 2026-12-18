@@ -59,7 +59,7 @@ export class ScheduledMessages {
       RETURNING ref,kind,target,at,content`).get(appId, Date.now()) as unknown as Job | undefined
     if (!job) return
     const { ref, kind, target } = job
-    return { ref, scope: { appId, kind, target }, content: JSON.parse(job.content) as ScheduledContent }
+    return { ref, scope: { appId, kind, target }, at: beijingTime(job.at), content: JSON.parse(job.content) as ScheduledContent }
   }
 
   finish(ref: string, status: 'sent' | 'failed', detail?: string) {

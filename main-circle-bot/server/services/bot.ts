@@ -417,6 +417,29 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
   }, 1000)
   taskTimer.unref()
 
+  function notifyDelivery(job: NonNullable<ReturnType<ScheduledMessages['claim']>>, sent: QQBridge['sent'][number]) {
+    const { scope } = job
+    const text = JSON.stringify({
+      event: 'scheduled_message_sent', scheduleRef: job.ref, ref: sent.ref, status: 'sent',
+      at: job.at, time: sent.timestamp, type: job.content.type, text: sent.text,
+    })
+    return groupAgent.enqueue(scope, { text, ref: sent.ref }, async (history, signal, count, run) => {
+      const selected = botConfig.resolve(scope.kind, scope.target)
+      const model = selected?.modelId ? aiConfig.get(selected.modelId) : undefined
+      if (!selected || !model) return []
+      const trajectory = new AgentTrajectory(store.trajectory, sent.ref, contextReferences(history), () => updates.publish(scope, 'trajectory'))
+      try {
+        await generateReply(model, history, signal, {
+          ...modelPrompts(scope, selected), trajectory, newInputCount: count, run,
+        })
+      } catch (error) {
+        trajectory.failure(error, signal)
+        throw error
+      }
+      return []
+    }, 'system')
+  }
+
   const scheduleController = new AbortController()
   let dispatching = false
   const scheduleTimer = setInterval(() => {
@@ -433,12 +456,14 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
         const bridge = new QQBridge(permission, store, { id: latestAccount?.id ?? '', name: latestAccount?.username ?? 'Circle Bot', avatar: latestAccount?.avatar }, message => appendMessage(job.scope.kind, message), undefined, true, workspace)
         try {
           await bridge.sendScheduled(job.content)
-          schedules.finish(job.ref, 'sent')
         } catch (error) {
           const detail = error instanceof QQApiError ? `QQ ${error.code ?? error.status}` : 'Delivery failed'
           schedules.finish(job.ref, 'failed', detail)
           console.error(`定时消息 ${job.ref} ${detail}`)
+          continue
         }
+        schedules.finish(job.ref, 'sent')
+        void notifyDelivery(job, bridge.sent[0])
       }
     })().catch(() => console.error('定时消息队列执行失败。')).finally(() => { dispatching = false })
   }, 1000)

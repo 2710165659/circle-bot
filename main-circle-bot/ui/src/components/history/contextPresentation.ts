@@ -51,6 +51,11 @@ export function contextRow(entry: TrajectoryContextEntry): ContextRow {
     label = '定时任务'
     preview = data.prompt
     sections.push({ label, text: formatted(data), code: true })
+  } else if (entry.role === 'system' && data.event === 'scheduled_message_sent') {
+    label = '定时消息'
+    status = '已发送'
+    preview = data.text
+    sections.push({ label: '发送回执', text: formatted(data), code: true })
   } else if (entry.role === 'system' && data.event) {
     label = data.event === 'tool_task_completed' ? '后台工具完成' : data.event === 'dsh_task_completed' ? 'DSH 任务完成' : '系统事件'
     const result = object(data.result)

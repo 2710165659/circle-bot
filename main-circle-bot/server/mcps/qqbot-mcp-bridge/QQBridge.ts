@@ -14,7 +14,7 @@ import type { ScheduledMessages } from './ScheduledMessages.js'
 import type { ScheduledContent } from './tools.js'
 
 export class QQBridge {
-  readonly sent: { ref: string; text: string }[] = []
+  readonly sent: { ref: string; text: string; timestamp: string }[] = []
 
   constructor(
     readonly permission: ConversationPermission,
@@ -148,7 +148,7 @@ export class QQBridge {
       avatar: this.account.avatar, text, timestamp: sent.timestamp ?? '', images,
     }
     const saved = this.store.save(this.permission.scope, message, 'sent', { ...raw, ext_info: sent.ext_info })
-    this.sent.push({ ref: saved.ref, text })
+    this.sent.push({ ref: saved.ref, text, timestamp: saved.timestamp })
     this.onSent({ ...message, timestamp: saved.timestamp })
     return saved.ref
   }
