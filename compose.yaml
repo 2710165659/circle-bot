@@ -1,5 +1,6 @@
 services:
   circle-bot:
+    container_name: circle-bot
     build: ./main-circle-bot
     image: circlebot:local
     restart: unless-stopped
@@ -10,6 +11,7 @@ services:
       - ./circle-bot-data:/data
 
   circle-bot-dsh:
+    container_name: circle-bot-dsh
     build: ./dsh-circle-bot
     image: circlebot-dsh:local
     restart: unless-stopped
