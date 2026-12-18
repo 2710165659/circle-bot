@@ -6,7 +6,7 @@ import { installApiAuth, tokenValidator } from './auth.js'
 import { CircleSessions } from './sessions.js'
 import { registerApi } from './routes.js'
 
-export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry']
+export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceController', 'workspaceRegistry', 'jobs']
 export const Config = z.object({ home: z.string().default('') })
 
 export function apply(ctx, config) {
@@ -29,6 +29,7 @@ export function apply(ctx, config) {
     list(args, signal) { return sessions.list(args, signal) }
     workspace(args) { return sessions.workspace(args) }
     task(args) { return sessions.task(args) }
+    interrupt(args, signal) { return sessions.interrupt(args, signal) }
     assertSession(args) { return sessions.assertSession(args) }
   }
   ctx.effect(() => {

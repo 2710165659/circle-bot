@@ -67,25 +67,6 @@ function sessionTools(controller, query, sessionId, models) {
       return { running: state.running, turn: currentTurn(events), lastEventSeq: state.cursor, inbox: state.queue?.length ?? 0, lastTurn: lastTurn(events), pendingApprovals: state.pendingInput.filter(item => item === 'approval') }
     }
     if (name === 'dsh_history') return historyPage(await readLog(), args)
-    if (name === 'dsh_interrupt') {
-      let removed = 0
-      const before = await readState(signal)
-      if (args.clearQueue) {
-        for (const item of before.queue ?? []) {
-          signal.throwIfAborted()
-          try {
-            const result = await controller.updateQueue({ sessionId: id(), itemId: item.id, action: { kind: 'remove' } })
-            if (result.accepted) removed++
-          } catch (error) {
-            if (error?.code !== 'session/queue-item-not-found') throw error
-          }
-        }
-      }
-      const state = await readState(signal)
-      const cancelled = state.running ? (await controller.cancel({ sessionId: id() })).accepted === true : false
-      await wait(state, args.waitMs, signal)
-      return { cancelled, removed }
-    }
   }
 }
 
@@ -123,6 +104,10 @@ export function createSessionTools(controller, query, defaultSessionId = '', ses
       } else {
         sessionId = (await sessions.create({ source, reuse: true })).sessionId
       }
+    }
+    if (name === 'dsh_interrupt') {
+      if (!sessionId || !sessions) throw new Error('A DSH session and the Circle API plugin are required to interrupt work.')
+      return sessions.interrupt({ sessionId, clearQueue: args.clearQueue, waitMs: args.waitMs }, signal)
     }
     return sessionTools(controller, query, sessionId, models)(name, args, signal)
   }

@@ -40,7 +40,7 @@ const definitions = {
     readOnly: true
   },
   dsh_interrupt: {
-    description: 'Optionally clear queued input, cancel the active turn, and wait up to waitMs for idle or pending input. Cancellation admission does not guarantee the turn has stopped.',
+    description: 'Cancel the active turn and background jobs owned by this session, even when idle. Optionally clear queued input and wait up to waitMs for idle or pending input. Cancellation admission does not guarantee the turn has stopped.',
     schema: z.strictObject({ source: source.optional(), sessionId, clearQueue: z.boolean().default(false), waitMs: waitMs.default(0) }),
     readOnly: false
   },

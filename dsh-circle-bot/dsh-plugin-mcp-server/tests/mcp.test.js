@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { createServer } from 'node:http'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { CircleSessions } from '../../dsh-plugin-circle-api/sessions.js'
 import { createSessionTools } from '../session.js'
 import { createMcpHandler } from '../http.js'
 import { historyPage } from '../history.js'
@@ -12,14 +13,15 @@ const historyArgs = { sinceSeq: -1, role: 'all', includeToolCalls: false, maxCha
 const state = { cursor: 0, running: false, queue: [], pendingInput: [] }
 const event = (seq, text) => ({ seq, time: seq, type: 'user/message', data: { content: [{ type: 'text', text }] } })
 
-function fixture(overrides = {}, events = []) {
+function fixture(overrides = {}, events = [], jobs = { list: () => [] }) {
   const calls = []
   const controller = {
     state: async () => state,
     prompt: async request => { calls.push(request); return { accepted: true } },
     ...overrides
   }
-  return { call: createSessionTools(controller, { readSession: async () => ({ events }) }, 'session-test'), calls }
+  const sessions = new CircleSessions({ sessionController: controller, jobs }, '.')
+  return { call: createSessionTools(controller, { readSession: async () => ({ events }) }, 'session-test', sessions), calls }
 }
 
 test('history reads actual DSH user shape and removes embedded tool calls and reasoning', () => {
@@ -101,7 +103,7 @@ test('interrupt removes queue before cancelling, tolerates consumed items and aw
     cancel: async () => { operations.push('cancel'); return { accepted: true } },
     wait: async () => { operations.push('wait'); return { state } }
   })
-  assert.deepEqual(await call('dsh_interrupt', { clearQueue: true, waitMs: 10 }), { cancelled: true, removed: 1 })
+  assert.deepEqual(await call('dsh_interrupt', { clearQueue: true, waitMs: 10 }), { cancelled: true, removed: 1, background: 0 })
   assert.deepEqual(operations, ['a', 'b', 'cancel', 'wait'])
 })
 
@@ -126,4 +128,31 @@ test('MCP HTTP client initializes, lists seven tools, calls and receives validat
   assert.equal(JSON.parse(result.content[0].text).accepted, true)
   assert.equal((await client.callTool({ name: 'dsh_status', arguments: { waitMs: -1 } })).isError, true)
   assert.equal((await client.callTool({ name: 'dsh_status', arguments: {} })).isError, undefined)
+})
+
+test('interrupt collects late job settlements even for an idle session and preserves unrelated work', async () => {
+  const owner = 'session-test'
+  const records = [
+    { id: 'active', owner, status: 'running' }, { id: 'ending', owner, status: 'stopping' },
+    { id: 'other', owner: 'other', status: 'running' }, { id: 'unowned', status: 'running' },
+    { id: 'done', owner, status: 'completed' },
+  ]
+  const waits = new Map()
+  const killed = []
+  const { call } = fixture({}, [], {
+    list: () => records,
+    wait: (id, timeout, caller) => {
+      assert.equal(caller, owner)
+      return new Promise(resolve => waits.set(id, resolve))
+    },
+    kill: (id, caller) => {
+      assert.equal(caller, owner)
+      assert.ok(waits.has(id))
+      killed.push(id)
+    },
+  })
+  assert.deepEqual(await call('dsh_interrupt'), { cancelled: false, removed: 0, background: 2 })
+  assert.deepEqual(killed, ['active'])
+  assert.deepEqual([...waits.keys()], ['active', 'ending'])
+  for (const settle of waits.values()) settle({ status: 'killed' })
 })

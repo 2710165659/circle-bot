@@ -138,16 +138,62 @@ export class CircleSessions {
     return (await readdir(canonical, { withFileTypes: true })).filter(entry => !entry.isSymbolicLink()).map(entry => ({ name: entry.name, path: relative(root, resolve(canonical, entry.name)).split(sep).join('/'), type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other' }))
   }
 
-  async interrupt({ sessionId }) {
-    const signal = new AbortController().signal
-    const state = await this.ctx.sessionController.state({ sessionId }, signal)
-    for (const item of state.queue ?? []) {
-      try { await this.ctx.sessionController.updateQueue({ sessionId, itemId: item.id, action: { kind: 'remove' } }) }
-      catch (error) { if (error.code !== 'session/queue-item-not-found') throw error }
+  async collectJob(id, owner, signal) {
+    let job
+    do {
+      job = await this.ctx.jobs.wait(id, 60_000, owner, signal)
+    } while (job.status === 'running' || job.status === 'stopping')
+  }
+
+  async interrupt({ sessionId, clearQueue = true, waitMs = 0 }, signal = new AbortController().signal) {
+    const { sessionController, jobs } = this.ctx
+    const collected = new Set()
+    const failures = new Map()
+    const stopJobs = () => {
+      for (const job of jobs.list(sessionId)) {
+        if (job.owner !== sessionId || collected.has(job.id) || failures.has(job.id)) continue
+        if (job.status !== 'running' && job.status !== 'stopping') continue
+        const collector = new AbortController()
+        void this.collectJob(job.id, sessionId, collector.signal).catch(error => {
+          if (!collector.signal.aborted) console.error('DSH job wait failed', error)
+        })
+        try {
+          if (job.status === 'running') jobs.kill(job.id, sessionId, 'Interrupted by Circle Bot')
+          collected.add(job.id)
+        } catch (error) {
+          collector.abort()
+          failures.set(job.id, error)
+        }
+      }
     }
-    const current = await this.ctx.sessionController.state({ sessionId }, signal)
-    if (current.running) await this.ctx.sessionController.cancel({ sessionId })
-    return { cancelled: current.running }
+    signal.throwIfAborted()
+    stopJobs()
+    let removed = 0
+    if (clearQueue) {
+      const state = await sessionController.state({ sessionId }, signal)
+      for (const item of state.queue ?? []) {
+        signal.throwIfAborted()
+        try {
+          const result = await sessionController.updateQueue({ sessionId, itemId: item.id, action: { kind: 'remove' } })
+          if (result.accepted) removed++
+        } catch (error) {
+          if (error.code !== 'session/queue-item-not-found') throw error
+        }
+      }
+    }
+    const state = await sessionController.state({ sessionId }, signal)
+    const cancelled = state.running && (await sessionController.cancel({ sessionId })).accepted === true
+    stopJobs()
+    if (waitMs) {
+      try { await sessionController.wait({ sessionId, timeoutMs: waitMs, afterSeq: state.cursor, maxMessages: 1 }, signal) }
+      catch (error) {
+        signal.throwIfAborted()
+        if (error.code !== 'session/wait-timeout') throw error
+      }
+      stopJobs()
+    }
+    if (failures.size) throw failures.values().next().value
+    return { cancelled, removed, background: collected.size }
   }
 
   async task(input) {
