@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { aiProvider, aiProviders } from '../../../shared/AIProviders.js'
 import { defaultContextWindow, defaultMaxTokens, defaultOptions, defaultRetryCodes, reasoningLevels, type Reasoning, type ReasoningEfforts } from '../../../shared/modelProfile.js'
 import type { AISettings } from '../../../server/custom-agent/AIConfig.js'
@@ -19,6 +19,7 @@ const editingId = ref('')
 const formError = ref('')
 const models = ref<{ id: string; name: string }[]>([])
 const modelHint = ref('')
+const manualModel = ref(false)
 const connected = ref(false)
 const confirmingDelete = ref(false)
 function modelDraft(current?: Entry) {
@@ -38,6 +39,11 @@ function modelDraft(current?: Entry) {
   }
 }
 const form = reactive(modelDraft())
+watch(() => [form.baseUrl, form.apiKey], () => {
+  models.value = []
+  modelHint.value = ''
+  connected.value = false
+})
 const levels = computed(() => reasoningLevels.filter(level => level !== 'max' || form.protocol !== 'google-generative-ai'))
 const thinking = computed(() => Object.keys(form.efforts).length > 0)
 const enabledLevels = computed(() => levels.value.filter(level => Object.hasOwn(form.efforts, level)))
@@ -90,8 +96,11 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
   busy.value = true; formError.value = ''
   try {
     if (mode === 'models') {
+      models.value = []
+      modelHint.value = ''
       const result = await request<{ models: { id: string; name: string }[] }>('/api/ai/models', payload())
       models.value = result.models
+      manualModel.value = false
       if (!form.model && models.value.length) form.model = models.value[0].id
       modelHint.value = models.value.length ? '' : '服务返回了空列表，可手动填写模型。'
     } else if (mode === 'test') { connected.value = false; await request('/api/ai/test', payload()); connected.value = true }
@@ -133,10 +142,14 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
         <section class="grid min-w-0 gap-3 rounded-box border border-base-300 p-4">
           <label class="field-label" for="model-id">模型 ID</label>
           <div class="flex gap-2">
-            <input id="model-id" v-model.trim="form.model" class="input min-w-0 flex-1" list="ai-model-options" required>
-            <button type="button" class="btn" @click="action('models')">获取模型</button>
+            <select v-if="models.length && !manualModel" id="model-id" v-model="form.model" class="select min-w-0 flex-1" required>
+              <option v-if="form.model && !models.some(item => item.id === form.model)" :value="form.model">{{ form.model }}</option>
+              <option v-for="model in models" :key="model.id" :value="model.id">{{ model.name === model.id ? model.id : `${model.id} · ${model.name}` }}</option>
+            </select>
+            <input v-else id="model-id" v-model.trim="form.model" class="input min-w-0 flex-1" required>
+            <button type="button" class="btn" @click="action('models')">抓取模型</button>
           </div>
-          <datalist id="ai-model-options"><option v-for="model in models" :key="model.id" :value="model.id" :label="model.name"></option></datalist>
+          <button v-if="models.length" type="button" class="link link-primary justify-self-start text-sm" @click="manualModel = !manualModel">{{ manualModel ? '从列表选择' : '手动输入模型 ID' }}</button>
           <label class="field-label">模型显示名称<input v-model.trim="form.modelName" class="input w-full" maxlength="100" placeholder="留空时使用模型 ID"></label>
           <p v-if="modelHint" class="text-base-content/65">{{ modelHint }}</p>
           <div class="grid gap-3 sm:grid-cols-2">
