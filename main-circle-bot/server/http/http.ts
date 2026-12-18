@@ -24,3 +24,9 @@ export function header(request: IncomingMessage, name: string) {
   const value = request.headers[name]
   return typeof value === 'string' ? value : undefined
 }
+
+export function sameOrigin(request: IncomingMessage) {
+  const { host, origin } = request.headers
+  return request.headers['sec-fetch-site'] !== 'cross-site' &&
+    (!origin || origin === `http://${host}` || origin === `https://${host}`)
+}

@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws'
-import { managementOrigin } from './publicOrigin.js'
 import type { WebSocket } from 'ws'
-import type { Server } from 'node:http'
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { ConversationScope } from '../mcps/qqbot-mcp-bridge/MessageStore.js'
 
 type Channel = 'messages' | 'trajectory'
@@ -30,21 +30,16 @@ export class LiveUpdates {
 
   constructor() { this.#heartbeat.unref() }
 
-  attach(server: Server) {
-    server.on('upgrade', (request, socket, head) => {
-      const origin = managementOrigin(request.headers.host)
-      if (!origin || (request.headers.origin && request.headers.origin !== origin)) return socket.destroy()
-      const url = new URL(request.url ?? '/', origin)
-      const kind = url.searchParams.get('kind')
-      const target = url.searchParams.get('target')
-      const channel = url.searchParams.get('channel')
-      if (url.pathname !== '/live' || !target || (kind !== 'group' && kind !== 'private') || (channel !== 'messages' && channel !== 'trajectory')) return socket.destroy()
-      this.#server.handleUpgrade(request, socket, head, connection => {
-        const client: Client = { socket: connection, channel, scope: { appId: '', kind, target }, alive: true }
-        this.#clients.add(client)
-        connection.on('pong', () => { client.alive = true })
-        connection.on('close', () => this.#clients.delete(client))
-      })
+  upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL) {
+    const kind = url.searchParams.get('kind')
+    const target = url.searchParams.get('target')
+    const channel = url.searchParams.get('channel')
+    if (url.pathname !== '/live' || !target || (kind !== 'group' && kind !== 'private') || (channel !== 'messages' && channel !== 'trajectory')) return socket.destroy()
+    this.#server.handleUpgrade(request, socket, head, connection => {
+      const client: Client = { socket: connection, channel, scope: { appId: '', kind, target }, alive: true }
+      this.#clients.add(client)
+      connection.on('pong', () => { client.alive = true })
+      connection.on('close', () => this.#clients.delete(client))
     })
   }
 

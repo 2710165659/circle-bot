@@ -85,7 +85,8 @@ async function changePassword() {
   finally { changingPassword.value = false }
 }
 async function logout() {
-  try { await request('/api/logout') } catch {}
+  try { await request('/api/logout', {}) }
+  catch (error) { showFailure(errorText(error)); return }
   localStorage.removeItem('management-token')
   authenticated.value = false; mustChange.value = false; passwordMode.value = false; password.value = ''; newPassword.value = ''
 }

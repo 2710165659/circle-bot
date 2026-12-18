@@ -23,7 +23,7 @@ async function openDsh() {
   dshError.value = ''
   try {
     const result = await request<{ url: string }>('/api/dsh/launch', {})
-    opened.location.replace(result.url)
+    opened.location.replace(new URL(result.url, location.origin).href)
   } catch (error) { opened.close(); dshError.value = errorText(error) }
   finally { openingDsh.value = false }
 }

@@ -24,6 +24,10 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-web', factory: () =
         try {
           const transport = globalThis.__DSH_TRANSPORT__ ?? globalThis
           const response = await transport.fetch('circle-web/workspace-remarks', { signal: controller.signal })
+          if (response.status === 401) {
+            window.location.replace('/')
+            return
+          }
           if (!response.ok) return
           remarks = await response.json()
           if (!controller.signal.aborted) render()
@@ -40,6 +44,9 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-web', factory: () =
       }
       const unsubscribe = list.subscribe(render)
       const timer = setInterval(refresh, 10000)
+      window.addEventListener('storage', event => {
+        if (event.key === 'management-token' && !event.newValue) window.location.replace('/')
+      }, { signal: controller.signal })
       window.addEventListener('focus', refresh)
       void refresh()
       return () => {
