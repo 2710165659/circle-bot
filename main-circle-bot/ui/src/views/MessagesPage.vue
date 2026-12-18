@@ -17,7 +17,7 @@ const remarkValue = ref('')
 const remarkBusy = ref(false)
 const remarkError = ref('')
 const { contacts, selected, messages, contactsError, messageError, loading, log, before, paging, earlier } = useConversationHistory(trajectory)
-const { entries, error: trajectoryError } = useActiveTrajectory(selected, trajectory, log)
+const { page, mode, error: trajectoryError, paging: contextPaging, onScroll, earlier: earlierContext } = useActiveTrajectory(selected, trajectory, log)
 const search = ref('')
 const filtered = computed(() => contacts.value.filter(contact => contact.kind === contactKind.value &&
   [contact.name, contact.remark, contact.id, contact.lastSender].some(value => value?.toLowerCase().includes(search.value.trim().toLowerCase()))))
@@ -117,11 +117,11 @@ async function switchView() {
             <button :aria-pressed="trajectory" @click="!trajectory && switchView()">模型上下文</button>
           </div>
         </header>
-        <div ref="log" class="min-h-0 flex-1 overflow-y-auto" :class="{ 'trajectory-log': trajectory }" :aria-label="trajectory ? '模型上下文' : '消息列表'" tabindex="0">
+        <div ref="log" @scroll="onScroll" class="min-h-0 flex-1 overflow-y-auto" :class="{ 'trajectory-log': trajectory }" :aria-label="trajectory ? '模型上下文' : '消息列表'" tabindex="0">
           <template v-if="trajectory">
             <p v-if="trajectoryError" class="px-3 py-2 pr-14 text-sm text-error" role="alert">{{ trajectoryError }}</p>
-            <ContextInspector v-if="entries?.length" :key="`${selected.kind}:${selected.id}`" :entries="entries" @change="log?.scrollTo(0, 0)" />
-            <p v-else-if="!trajectoryError" class="p-4 pr-14 text-sm text-base-content/70" role="status">{{ entries ? '当前会话暂无模型上下文' : '正在读取模型上下文…' }}</p>
+            <ContextInspector v-if="page?.total" v-model="mode" :key="page.contextId" :page="page" :paging="contextPaging" @earlier="earlierContext" />
+            <p v-else-if="!trajectoryError" class="p-4 pr-14 text-sm text-base-content/70" role="status">{{ page ? '当前会话暂无模型上下文' : '正在读取模型上下文…' }}</p>
           </template>
           <div v-else class="p-4 sm:p-6">
             <p v-if="messageError" class="mb-3 text-sm text-error" role="alert">{{ messageError }}</p>
@@ -147,7 +147,7 @@ async function switchView() {
 <style scoped>
 .chat-main { position: relative; }
 .chat-main-trajectory { background: var(--color-base-100); }
-.trajectory-log { container-type: inline-size; scrollbar-width: thin; scrollbar-color: #93a9c1 var(--color-base-200); }
+.trajectory-log { overflow-anchor: none; container-type: inline-size; scrollbar-width: thin; scrollbar-color: #93a9c1 var(--color-base-200); }
 .chat-header { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .85rem 1.25rem; border-bottom: 1px solid var(--color-base-300); background: white; }
 .chat-header strong { max-width: 50%; }
 @media (width < 40rem) {

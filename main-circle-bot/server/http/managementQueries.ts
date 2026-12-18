@@ -1,7 +1,7 @@
 import { json } from './http.js'
 import { messageActivity, tokenActivity, week } from '../storage/messageActivity.js'
 import { imageUrl } from '../../shared/imageUrl.js'
-import { contextReferences, trajectoryContext } from '../custom-agent/trajectoryContext.js'
+import { contextPage, contextReferences } from '../custom-agent/trajectoryContext.js'
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
 import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { deepSeekTools } from '../mcps/ds-api-mcp/tools.js'
@@ -101,7 +101,14 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
     const appId = bot.appId()
     const scope = appId && target && (kind === 'group' || kind === 'private') ? { appId, kind, target } as const : undefined
     const context = scope ? groupAgent.context(scope) : []
-    if (url.pathname === '/api/trajectory') return json(response, 200, { entries: scope ? trajectoryContext(context) : [] })
+    if (url.pathname === '/api/trajectory') {
+      const view = url.searchParams.get('view') ?? 'messages'
+      const before = Number(url.searchParams.get('before') ?? context.length)
+      if (!Number.isSafeInteger(before) || before < 0 || (view !== 'messages' && view !== 'tools' && view !== 'raw')) {
+        return json(response, 400, { error: '上下文分页参数无效。' })
+      }
+      return json(response, 200, contextPage(context, view, before))
+    }
     const id = Number(url.searchParams.get('id'))
     const detail = scope && Number.isSafeInteger(id) && id > 0 ? store.trajectory.detail(scope, id, contextReferences(context)) : undefined
     return detail ? json(response, 200, detail) : json(response, 404, { error: '轨迹事件不存在。' })

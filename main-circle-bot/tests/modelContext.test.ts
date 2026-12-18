@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { contextPage } from '../server/custom-agent/trajectoryContext.js'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import { generateReply } from '../server/custom-agent/generateReply.js'
@@ -75,4 +76,23 @@ test('QQ and other MCP calls remain ordinary paired model messages after restore
   assert.deepEqual(failing.context(scope), prior)
   assert.deepEqual(store.read(scope), prior)
   db.close()
+})
+
+test('模型上下文分页保留原始下标，工具和完整 JSON 按需读取', () => {
+  const entries = Array.from({ length: 46 }, (_, index) => ({ role: 'user' as const, text: `entry ${index}`, timestamp: index }))
+  const context = [{ role: 'system' as const, contextPrompt: true, text: '', timestamp: 1,
+    message: { role: 'system' as const, timestamp: 1, content: 'prompt', toolsAdded: [{ name: 'qq_send', description: 'send', parameters: {} }] } }, ...entries]
+  const latest = contextPage(context, 'messages')
+  assert.equal(latest.before, 27)
+  assert.equal(latest.toolCount, 1)
+  assert.equal(latest.entries.length, 20)
+  context.push({ role: 'user', text: 'new', timestamp: 47 })
+  const middle = contextPage(context, 'messages', latest.before)
+  const oldest = contextPage(context, 'messages', middle.before)
+  assert.equal(middle.before, 7)
+  assert.equal(oldest.before, undefined)
+  assert.deepEqual([...oldest.entries, ...middle.entries, ...latest.entries].map(item => item.index), Array.from({ length: 47 }, (_, index) => index))
+  assert.equal(contextPage(context, 'tools').entries.length, 1)
+  assert.equal(contextPage(context, 'raw').entries.length, 48)
+  assert.notEqual(contextPage([], 'messages').contextId, latest.contextId)
 })

@@ -26,3 +26,13 @@ export interface TrajectoryContextEntry {
   preview: string
   content: unknown
 }
+
+export type ContextView = 'messages' | 'tools' | 'raw'
+
+export interface ContextPage {
+  entries: TrajectoryContextEntry[]
+  total: number
+  toolCount: number
+  before?: number
+  contextId: string
+}
