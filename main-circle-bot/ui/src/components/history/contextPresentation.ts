@@ -37,6 +37,12 @@ export function contextRow(entry: TrajectoryContextEntry): ContextRow {
     if (data.name) meta.push(String(data.name))
     const { text: _, ...metadata } = data
     sections.push({ label: '消息信息', text: formatted(metadata), code: true, folded: true })
+  } else if (entry.contextPrompt && entry.index === 0) {
+    label = Array.isArray(message.toolsAdded) ? '系统提示词' : '基础提示词'
+    sections.push({ label, text })
+  } else if (entry.contextPrompt && Array.isArray(message.toolsAdded)) {
+    label = '工具与回复规则'
+    sections.push({ label, text })
   } else if (entry.role === 'system' && data.event === 'global_memory') {
     label = '全局记忆'
     preview = (data.memories ?? []).map((item: { content: string }) => item.content).join(' · ') || '暂无记忆'

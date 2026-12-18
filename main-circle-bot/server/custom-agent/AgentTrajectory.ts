@@ -1,4 +1,5 @@
 import type { AgentEvent, StreamFn } from '@earendil-works/pi-agent-core'
+import type { SystemMessage } from '@earendil-works/pi-ai'
 import type { TrajectoryDetail, TrajectoryEvent } from '../../shared/Trajectory.js'
 import { modelOutputSections } from '../../shared/trajectoryResponse.js'
 import type { TrajectoryStore } from '../storage/TrajectoryStore.js'
@@ -67,12 +68,15 @@ export class AgentTrajectory {
     this.append('command', text, { sections: [{ label: '命令', text }] })
   }
 
-  begin(model: Parameters<StreamFn>[0], context: Parameters<StreamFn>[1], newInputCount: number) {
+  begin(model: Parameters<StreamFn>[0], context: Parameters<StreamFn>[1], newInputCount: number, system: SystemMessage[]) {
     this.step++
-    const system = context.messages.filter(message => message.role === 'system')
-    const prompt = system.map(({ content }) => typeof content === 'string' ? content : content.map(block => block.text).join('')).join('\n\n')
+    const promptSections = system.map(({ content, toolsAdded }, index) => ({
+      label: toolsAdded ? '工具与回复规则' : index ? '全局记忆' : '基础提示词',
+      text: typeof content === 'string' ? content : content.map(block => block.text).join(''),
+    }))
+    const prompt = promptSections.map(section => section.text).join('\n\n')
     const previousPrompt = this.prompt ?? this.save(() => this.store.previousPrompt(this.contextRefs)) ?? ''
-    if (prompt !== previousPrompt) this.append('prompt', prompt || '已清空', { sections: [{ label: '系统提示词', text: prompt }] })
+    if (prompt !== previousPrompt) this.append('prompt', prompt || '已清空', { sections: promptSections })
     this.prompt = prompt
     const tools = system.flatMap(message => message.toolsAdded ?? [])
     const sections = [
@@ -83,7 +87,7 @@ export class AgentTrajectory {
       const texts: string[] = []
       let images = 0
       for (const message of context.messages.slice(-newInputCount)) {
-        if (message.role !== 'user') continue
+        if (message.role !== 'user' && message.role !== 'system') continue
         if (typeof message.content === 'string') texts.push(message.content)
         else for (const block of message.content) {
           if (block.type === 'text') texts.push(block.text)

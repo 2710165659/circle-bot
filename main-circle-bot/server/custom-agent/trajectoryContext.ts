@@ -12,6 +12,6 @@ export function trajectoryContext(context: readonly ChatEntry[]): TrajectoryCont
     const blocks = message && Array.isArray(message.content) ? message.content : []
     const role = message?.role ?? entry.role
     const preview = blocks.map(block => block.type === 'toolCall' ? `${block.name} ${JSON.stringify(block.arguments)}` : block.type === 'text' ? block.text : block.type === 'thinking' ? block.thinking : '[image]').join('\n') || entry.text || (typeof message?.content === 'string' ? message.content : '')
-    return { kind: 'context', index, role, timestamp: beijingTime(entry.timestamp), preview, content: message ?? { role: entry.role, content: entry.text, timestamp: entry.timestamp } }
+    return { kind: 'context', index, role, contextPrompt: entry.contextPrompt, timestamp: beijingTime(entry.timestamp), preview, content: message ?? { role: entry.role, content: entry.text, timestamp: entry.timestamp } }
   })
 }

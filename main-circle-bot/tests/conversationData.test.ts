@@ -112,17 +112,17 @@ test('memory changes and pending wake-ups stay within the server-assigned scope'
   assert.deepEqual(store.tasks(group), [])
 })
 
-test('model context persists a single refreshed memory message after the system prompt', async t => {
+test('model context refreshes the base prompt, runtime rules and memory together', async t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   const contexts = new ModelContextStore(db)
   for (const text of ['first', 'second']) {
     const agent = new GroupAgent(undefined, contexts)
     await agent.enqueue(group, { text }, async (_history, _signal, _count, run) => {
-      run.prompt({ role: 'system', content: 'prompt', timestamp: 1 }, [], { role: 'system', content: 'memory ' + text, timestamp: 1 })
+      run.prompt(['prompt', 'rules', 'memory'].map(name => ({ role: 'system', content: `${name} ${text}`, timestamp: 1 })), [])
       return []
     })
   }
   const restored = new GroupAgent(undefined, contexts)
-  assert.deepEqual(restored.context(group).map(entry => entry.message?.content ?? entry.text), ['prompt', 'memory second', 'first', 'second'])
+  assert.deepEqual(restored.context(group).map(entry => entry.message?.content ?? entry.text), ['prompt second', 'rules second', 'memory second', 'first', 'second'])
 })

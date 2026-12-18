@@ -1,9 +1,40 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
+import { createServer } from 'node:http'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
+import { generateReply } from '../server/custom-agent/generateReply.js'
 import type { Message } from '@earendil-works/pi-ai'
+
+test('Claude 和 Gemini 分段接收提示词，定时发送回执保留在用户消息之后', async t => {
+  const requests: { system?: { text: string }[]; systemInstruction?: { parts: { text: string }[] }; messages?: unknown[]; contents?: unknown[] }[] = []
+  const server = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    requests.push(JSON.parse(Buffer.concat(chunks).toString()))
+    response.writeHead(400).end('{}')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const receipt = JSON.stringify({ event: 'scheduled_message_sent', text: '提醒' })
+  const history = [{ role: 'user', text: '设置提醒', timestamp: 1 }, { role: 'system', text: receipt, timestamp: 2 }] as const
+  const options = { prompt: '基础\n\n角色', instructions: '工具与回复', memory: '{"event":"global_memory","memories":[]}' }
+  for (const protocol of ['anthropic-messages', 'google-generative-ai'] as const) {
+    await assert.rejects(generateReply({
+      id: 'mock', name: 'mock', protocol, baseUrl: `http://127.0.0.1:${address.port}`, model: 'mock',
+      apiKey: 'test', maxTokens: 1000, maxContext: 10000, reasoning: 'off', timeoutSeconds: 5,
+    }, history, new AbortController().signal, options))
+    const body = requests.at(-1)!
+    const blocks = protocol === 'anthropic-messages' ? body.system : body.systemInstruction?.parts
+    assert.deepEqual(blocks?.map(block => block.text), [options.prompt, options.instructions, options.memory])
+    const messages = body.messages ?? body.contents
+    assert.match(JSON.stringify(messages?.[0]), /设置提醒/)
+    assert.match(JSON.stringify(messages?.[1]), /scheduled_message_sent/)
+  }
+})
 
 test('QQ and other MCP calls remain ordinary paired model messages after restore', async () => {
   const db = new DatabaseSync(':memory:')

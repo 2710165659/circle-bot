@@ -1,10 +1,9 @@
 import { asynchronousTools } from './asynchronousTools.js'
 import { addResultTime } from './toolResult.js'
 import type { ConversationRun } from './ConversationRun.js'
-import { qqDeliveryInstruction } from '../../shared/defaultPrompts.js'
 import { runAgentLoop } from '@earendil-works/pi-agent-core'
 import type { StreamFn, AgentTool } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, Message, Model } from '@earendil-works/pi-ai'
+import { toToolDeclaration, type AssistantMessage, type Message, type Model, type SystemMessage } from '@earendil-works/pi-ai'
 import { streamSimple as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions'
 import { streamSimple as streamResponses } from '@earendil-works/pi-ai/api/openai-responses'
 import { streamSimple as streamClaude } from '@earendil-works/pi-ai/api/anthropic-messages'
@@ -15,10 +14,33 @@ import type { AISettings } from './AIConfig.js'
 import { loadConversationImages } from './conversationImages.js'
 import type { ConversationImages } from './conversationImages.js'
 import type { AgentTrajectory } from './AgentTrajectory.js'
-
 import type { ChatEntry } from './GroupAgent.js'
 
-export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, tools?: () => Promise<AgentTool[]>, prompt = '', trajectory?: AgentTrajectory, newInputCount = history.length, run?: ConversationRun, memory?: string): Promise<string> {
+interface ReplyOptions {
+  prompt?: string
+  instructions?: string
+  memory?: string
+  tools?: () => Promise<AgentTool[]>
+  trajectory?: AgentTrajectory
+  newInputCount?: number
+  run?: ConversationRun
+}
+
+function splitSystemInstructions(payload: unknown, prompts: SystemMessage[]) {
+  if (!payload || typeof payload !== 'object') return
+  const parts = prompts.map(({ content }) => ({ text: content }))
+  if ('system' in payload && Array.isArray(payload.system)) {
+    const blocks = parts.map(part => ({ type: 'text', ...part }))
+    const last = { ...payload.system.at(-1), ...blocks.pop() }
+    return { ...payload, system: [...payload.system.slice(0, -1), ...blocks, last] }
+  }
+  if ('config' in payload && payload.config && typeof payload.config === 'object') {
+    return { ...payload, config: { ...payload.config, systemInstruction: { parts } } }
+  }
+}
+
+export async function generateReply(settings: AISettings, history: readonly ChatEntry[], signal: AbortSignal, options: ReplyOptions = {}): Promise<string> {
+  const { prompt, instructions, memory, tools, trajectory, newInputCount = history.length, run } = options
   const provider = aiProvider(settings.protocol)
   const entries = history.filter(entry => !entry.contextPrompt)
   const supportsSystemEvents = provider.api === 'openai-completions' || provider.api === 'openai-responses'
@@ -32,7 +54,7 @@ export async function generateReply(settings: AISettings, history: readonly Chat
     })),
     input: settings.multimodal ? ['text', 'image'] : ['text'], contextWindow: settings.maxContext, maxTokens: settings.maxTokens,
     compat: supportsSystemEvents ? {
-      supportsMidConvoSystemMessages: hasEvents,
+      supportsMidConvoSystemMessages: true,
       maxTokensField: provider.api === 'openai-completions' ? settings.options?.maxTokensField : undefined,
     } : undefined,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -46,12 +68,20 @@ export async function generateReply(settings: AISettings, history: readonly Chat
         api: model.api, provider: model.provider, model: model.id, stopReason: 'stop',
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
       }))
+  signal.throwIfAborted()
+  const available = await tools?.() ?? []
+  const selectedTools = run ? asynchronousTools(available, run) : available
+  const timestamp = Date.now()
+  const prompts: SystemMessage[] = []
+  if (prompt) prompts.push({ role: 'system', content: prompt, timestamp })
+  if (instructions) prompts.push({ role: 'system', content: instructions, timestamp, toolsAdded: selectedTools.map(toToolDeclaration) })
+  if (memory) prompts.push({ role: 'system', content: memory, timestamp })
+  run?.prompt(prompts, messages)
   const stream: StreamFn = (selected, context, options) => {
-    trajectory?.begin(selected, context, newInputCount)
+    trajectory?.begin(selected, context, newInputCount, prompts)
     if (!supportsSystemEvents && hasEvents) {
-      const prefixLength = memory ? 2 : 1
       context = { ...context, messages: context.messages.map((message, index) => {
-        if (index < prefixLength || message.role !== 'system') return message
+        if (index < prompts.length || message.role !== 'system') return message
         return { role: 'user', content: `[Internal system event]\n${message.content}`, timestamp: message.timestamp }
       }) }
     }
@@ -60,28 +90,14 @@ export async function generateReply(settings: AISettings, history: readonly Chat
     if (provider.api === 'openai-responses') return streamResponses(selected as Model<'openai-responses'>, context, options)
     return streamCompletions(selected as Model<'openai-completions'>, context, options)
   }
-  const result = await runAgentLoop([], { messages }, {
+  const result = await runAgentLoop([], { messages: [...prompts, ...messages], tools: selectedTools }, {
     model, apiKey: settings.apiKey || 'unused', maxTokens: settings.maxTokens, maxRetries: 0, timeoutMs: settings.timeoutSeconds * 1000,
     cacheRetention: settings.options?.cacheRetention,
     disableContinuation: true,
     finishTurn: run ? () => ({ action: 'end' }) : undefined,
     reasoning: settings.reasoning === 'off' ? undefined : settings.reasoning,
     convertToLlm: entries => entries.filter((entry): entry is Message => ['system', 'user', 'assistant', 'toolResult'].includes(entry.role)),
-    prepareRequest: tools || prompt || run ? async ({ context }) => {
-      signal.throwIfAborted()
-      const available = await tools?.() ?? []
-      const selected = run ? asynchronousTools(available, run) : available
-      const system: Message = {
-        role: 'system',
-        content: `${prompt}\n${qqDeliveryInstruction}\nUse Beijing time (UTC+8) for relative dates and schedules unless the user specifies another time zone. Pass timestamps to tools in ISO 8601 with +08:00.`,
-        timestamp: Date.now(),
-        toolsAdded: selected.map(({ name, description, parameters }) => ({ name, description, parameters })),
-      }
-      const preferences: Message | undefined = memory ? { role: 'system', content: memory, timestamp: system.timestamp } : undefined
-      run?.prompt(system, messages, preferences)
-      const prefix = preferences ? [system, preferences] : [system]
-      return { context: { tools: selected, messages: [...prefix, ...context.messages] } }
-    } : undefined,
+    onPayload: !supportsSystemEvents && instructions ? payload => splitSystemInstructions(payload, prompts) : undefined,
   }, event => {
     trajectory?.event(event)
     if (event.type !== 'message_end') return
@@ -94,7 +110,7 @@ export async function generateReply(settings: AISettings, history: readonly Chat
     }
   }, signal, stream)
   const answer = result.findLast((entry): entry is AssistantMessage => entry.role === 'assistant')
-  if (!answer || !['stop', 'length', ...(run ? ['toolUse'] : [])].includes(answer.stopReason)) throw new Error('模型未返回可发送的文本。')
+  if (!answer || !['stop', 'length', ...(run && tools ? ['toolUse'] : [])].includes(answer.stopReason)) throw new Error('模型未返回可发送的文本。')
   const text = answer.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
   return text
 }

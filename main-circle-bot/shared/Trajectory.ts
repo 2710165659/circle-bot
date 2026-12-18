@@ -19,6 +19,7 @@ export interface TrajectoryDetail {
 
 export interface TrajectoryContextEntry {
   kind: 'context'
+  contextPrompt?: boolean
   index: number
   role: string
   timestamp: string

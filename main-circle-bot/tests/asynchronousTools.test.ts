@@ -4,6 +4,7 @@ import { asynchronousTools } from '../server/custom-agent/asynchronousTools.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ConversationRun } from '../server/custom-agent/ConversationRun.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
+import { runtimePrompt } from '../server/custom-agent/runtimePrompt.js'
 import { MCPConfig } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { MCPRuntime } from '../server/mcps/qqbot-mcp-bridge/MCPRuntime.js'
 import type { QQBridge } from '../server/mcps/qqbot-mcp-bridge/QQBridge.js'
@@ -113,7 +114,8 @@ for (const failed of [false, true]) {
     assert.match(event.finishedAt, /\+08:00$/)
     assert.equal(event.time, event.finishedAt)
     assert.equal(event.status, failed ? 'error' : 'completed')
-    assert.match(event.instruction, failed ? /qq_send / : /qq_send_image/)
+    assert.equal(event.instruction, undefined)
+    assert.match(runtimePrompt(scope.kind), failed ? /qq_send to report/ : /qq_send_image with the returned path/)
     assert.deepEqual((await queryTask(agent, scope, {})).tasks, [])
     const final = await queryTask(agent, scope, { taskId })
     assert.equal(final.status, event.status)

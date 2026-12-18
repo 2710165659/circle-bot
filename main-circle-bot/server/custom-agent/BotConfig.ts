@@ -9,7 +9,8 @@ import type { AIConfig } from './AIConfig.js'
 import type { SkillLibrary } from '../storage/SkillLibrary.js'
 import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
-import { defaultPrompts, qqDeliveryInstruction } from '../../shared/defaultPrompts.js'
+import { basePrompt } from './runtimePrompt.js'
+import { defaultPrompts } from '../../shared/defaultPrompts.js'
 import { defaultMessageTrigger, messageTriggerError } from '../../shared/MessageTrigger.js'
 
 const triggerSchema = z.object({
@@ -48,12 +49,9 @@ export class BotConfig {
     try {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
       this.entries = schema.parse(saved).entries
-      for (const entry of this.entries) {
-        if (entry.kind === 'custom') continue
-        const previous = entry.kind === 'group'
-          ? 'You are Circle Bot in a QQ group conversation. Reply only when explicitly mentioned or clearly addressed; otherwise remain silent and do not call delivery tools.'
-          : 'You are Circle Bot in a private QQ conversation.'
-        if (entry.prompt === previous + '\n' + qqDeliveryInstruction) entry.prompt = defaultPrompts[entry.kind]
+      if (this.entries.some(entry => basePrompt(entry.prompt) !== entry.prompt)) {
+        for (const entry of this.entries) entry.prompt = basePrompt(entry.prompt)
+        await this.save()
       }
       if (skillLibrary) {
         const available = new Set(await skillLibrary.ids())

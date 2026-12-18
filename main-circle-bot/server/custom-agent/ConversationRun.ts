@@ -1,8 +1,8 @@
-import type { Message } from '@earendil-works/pi-ai'
+import type { Message, SystemMessage } from '@earendil-works/pi-ai'
 import type { BackgroundResult, BackgroundTasks } from './BackgroundTasks.js'
 
 export interface ConversationRun {
-  prompt(message: Message, inputs: Message[], memory?: Message): void
+  prompt(prompts: SystemMessage[], inputs: Message[]): void
   append(messages: Message[]): void
   interrupt: Promise<void>
   tasks: BackgroundTasks

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { createServer } from 'node:http'
 import { generateReply } from '../server/custom-agent/generateReply.js'
+import { runtimePrompt } from '../server/custom-agent/runtimePrompt.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import type { AISettings } from '../server/custom-agent/AIConfig.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
@@ -39,7 +40,9 @@ async function setupModel(t: TestContext) {
   const agent = new GroupAgent()
   const scope = { appId: 'app', kind: 'private' as const, target: 'user' }
   const run = (text: string) => agent.enqueue(scope, { text }, async (history, signal, count, control) => {
-    await generateReply(settings, history, signal, async () => tools, '', undefined, count, control)
+    await generateReply(settings, history, signal, {
+      prompt: '角色设定', instructions: runtimePrompt(scope.kind), tools: async () => tools, newInputCount: count, run: control,
+    })
     if (history.at(-1)?.role === 'system') completionHandled.resolve()
     return []
   })
@@ -57,12 +60,14 @@ test('the next request pairs a running tool result with its call before both que
   assert.equal(agent.error, null)
   assert.equal(requests.length, 2)
   const messages = requests[1].messages
-  assert.deepEqual(messages.map((message: { role: string }) => message.role), ['system', 'user', 'assistant', 'tool', 'user', 'user'])
-  assert.equal(messages[2].tool_calls[0].id, 'slow-call')
-  assert.equal(messages[3].tool_call_id, 'slow-call')
-  const receipt = JSON.parse(messages[3].content)
+  assert.deepEqual(messages.map((message: { role: string }) => message.role), ['system', 'system', 'user', 'assistant', 'tool', 'user', 'user'])
+  assert.equal(messages[0].content, '角色设定')
+  assert.equal(messages[1].content, runtimePrompt('private'))
+  assert.equal(messages[3].tool_calls[0].id, 'slow-call')
+  assert.equal(messages[4].tool_call_id, 'slow-call')
+  const receipt = JSON.parse(messages[4].content)
   assert.equal(receipt.status, 'running')
-  assert.deepEqual([messages[4].content, messages[5].content], ['second', 'third'])
+  assert.deepEqual([messages[5].content, messages[6].content], ['second', 'third'])
   toolDone.resolve()
   await completionHandled.promise
   assert.equal(requests.length, 3)
@@ -77,7 +82,7 @@ test('full model loop handles interruption while tool is unresolved, then reques
   allowToolCall.resolve()
   const original = run('original')
   await toolStarted.promise
-  const prompt = agent.context(scope)[0].message
+  const prompt = agent.context(scope)[1].message
   assert.ok(prompt?.role === 'system')
   assert.deepEqual(prompt.toolsAdded?.map(tool => tool.name), ['slow_tool'])
   await run('interruption: 用户插话，应当优先回复用户')

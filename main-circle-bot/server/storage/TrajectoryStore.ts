@@ -49,7 +49,8 @@ export class TrajectoryStore {
 
   previousPrompt(refs: readonly string[]) {
     if (!refs.length) return
-    const row = this.db.prepare(`SELECT json_extract(detail,'$.sections[0].text') AS prompt FROM trajectory_events
+    const row = this.db.prepare(`SELECT (SELECT group_concat(json_extract(value,'$.text'), char(10,10) ORDER BY key)
+      FROM json_each(detail,'$.sections')) AS prompt FROM trajectory_events
       WHERE kind='prompt' AND message_ref IN (SELECT value FROM json_each(?)) ORDER BY id DESC LIMIT 1`).get(JSON.stringify(refs))
     return typeof row?.prompt === 'string' ? row.prompt : undefined
   }

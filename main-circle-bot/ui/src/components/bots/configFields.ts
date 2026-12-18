@@ -14,7 +14,7 @@ export interface ConfigCatalog {
 
 export const fieldNames = {
   create: '添加会话配置', name: '配置名称', contacts: '生效会话', model: '回复模型', trigger: '触发时机',
-  prompt: '提示词', tools: '可用工具', skills: '启用 Skill', commands: '全局命令', remove: '删除配置',
+  prompt: '基础提示词', tools: '可用工具', skills: '启用 Skill', commands: '全局命令', remove: '删除配置',
 }
 export type ConfigField = keyof typeof fieldNames
 
@@ -33,7 +33,7 @@ export function configFields(entry: BotEntry, catalog: ConfigCatalog) {
   const summaries = {
     model: model?.name || model?.model || '未选择',
     trigger: trigger ?? '未设置',
-    prompt: entry.prompt.trim() || '未设置',
+    prompt: entry.prompt.trim() || '使用会话默认值',
     tools: `${catalog.tools.filter(tool => entry.tools.includes(tool.id)).length} 项`,
     skills: entry.skills.length ? entry.skills.map(id => catalog.skills.find(skill => skill.id === id)?.name).join('、') : '未启用',
     commands: entry.commands.map(command => `/${command}`).join('  ') || '未启用',

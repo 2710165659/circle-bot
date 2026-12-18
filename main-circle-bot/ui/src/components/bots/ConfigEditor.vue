@@ -70,7 +70,8 @@ function toggle(contact: ConversationContact) {
   </template>
   <MessageTriggerFields v-else-if="field === 'trigger'" v-model="draft.trigger" />
   <template v-else-if="field === 'prompt'">
-    <textarea v-model="draft.prompt" class="textarea min-h-60 w-full text-sm leading-7" aria-label="提示词" autofocus rows="12" maxlength="32000"></textarea>
+    <p class="text-sm text-base-content/70">在这里设置角色和偏好。留空时使用对应会话的默认值。系统会在第二条提示词中添加工具用法和回复规则。</p>
+    <textarea v-model="draft.prompt" class="textarea min-h-60 w-full text-sm leading-7" aria-label="基础提示词" autofocus rows="12" maxlength="32000"></textarea>
     <div class="flex flex-wrap items-center gap-2">
       <button v-for="kind in (draft.kind === 'custom' ? ['group', 'private'] as const : [draft.kind])" :key="kind" class="btn btn-sm btn-ghost" type="button" @click="draft.prompt = defaultPrompts[kind]">恢复{{ kind === 'group' ? '群聊' : '私聊' }}默认值</button>
       <span class="ml-auto text-xs text-base-content/60">{{ draft.prompt.length }} / 32000</span>
