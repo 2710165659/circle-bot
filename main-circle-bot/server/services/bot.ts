@@ -325,18 +325,8 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     startEvents()
   }
 
-  async function configureBot(request: IncomingMessage, response: ServerResponse) {
+  async function configureBot(value: unknown, response: ServerResponse) {
     if (credentials) return json(response, 409, { error: '仅支持一个 QQ 机器人，请先退出当前账号。' })
-    const origin = header(request, 'origin')
-    if ((origin && origin !== `http://${request.headers.host}`) || !header(request, 'content-type')?.startsWith('application/json')) {
-      return json(response, 403, { error: '请通过管理页提交机器人配置。' })
-    }
-    let value: unknown
-    try {
-      value = JSON.parse((await rawBody(request)).toString('utf8'))
-    } catch {
-      return json(response, 400, { error: '机器人配置格式错误。' })
-    }
     if (!value || typeof value !== 'object' || !('appId' in value) || typeof value.appId !== 'string' || !/^\d{1,32}$/.test(value.appId.trim())) {
       return json(response, 400, { error: '请填写有效的 AppID。' })
     }

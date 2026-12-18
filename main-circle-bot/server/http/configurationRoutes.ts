@@ -139,7 +139,13 @@ export async function configurationRoutes(request: IncomingMessage, response: Se
       } finally { await client.close() }
     } catch { return json(response, 400, { error: 'MCP 配置或工具发现失败，请检查地址与认证信息。' }) }
   })
-  if (url.pathname === '/api/bots') return serialize(() => bot.configure(request, response))
+  if (url.pathname === '/api/bots') {
+    if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交机器人配置。' })
+    let body: unknown
+    try { body = JSON.parse((await rawBody(request)).toString('utf8')) }
+    catch { return json(response, 400, { error: '机器人配置格式错误。' }) }
+    return serialize(() => bot.configure(body, response))
+  }
   if (url.pathname === '/api/ai' || url.pathname === '/api/ai/edit' || url.pathname === '/api/ai/delete') return serialize(async () => {
     const deleting = url.pathname === '/api/ai/delete'
     let body: unknown

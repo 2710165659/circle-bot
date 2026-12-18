@@ -1,3 +1,4 @@
+import { BotQrConnections } from './BotQrConnections.js'
 import { managementQueries } from './managementQueries.js'
 import { configurationRoutes } from './configurationRoutes.js'
 import type { DshWebProxy } from './DshWebProxy.js'
@@ -35,6 +36,7 @@ export interface ManagementServices {
 
 export function createManagementServer(services: ManagementServices) {
   const { dshWeb, assets, auth, bot, updates } = services
+  const scans = new BotQrConnections()
   let mutation: Promise<unknown> = Promise.resolve()
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -72,19 +74,26 @@ export function createManagementServer(services: ManagementServices) {
       try {
         const body = JSON.parse((await rawBody(request)).toString('utf8'))
         const nextToken = await auth.changePassword(body?.currentPassword, body?.newPassword)
+        scans.clear()
         dshWeb.revokeExpired()
         dshWeb.setCookie(response, nextToken)
         return json(response, 200, { token: nextToken, mustChange: false })
       } catch (error) { return json(response, 400, { error: error instanceof Error ? error.message : '密码修改失败。' }) }
     }
     if (request.method === 'POST' && url.pathname === '/api/logout') {
-      if (session) await auth.logout(session.key)
+      if (session) {
+        scans.close(session.key)
+        await auth.logout(session.key)
+      }
       dshWeb.revokeExpired()
       dshWeb.setCookie(response)
       return json(response, 200, { loggedOut: true })
     }
     if (!session) return json(response, 401, { error: '请先登录。' })
     if (session.mustChange) return json(response, 403, { error: '请先修改初始密码。' })
+    if (request.method === 'POST' && url.pathname === '/api/bots/qr') {
+      return scans.handle(request, response, session.key, bot, serialize)
+    }
     if (request.method === 'POST' && url.pathname === '/api/dsh/launch') {
       dshWeb.setCookie(response, token)
       return json(response, 200, { url: '/dsh/' })
@@ -105,6 +114,7 @@ export function createManagementServer(services: ManagementServices) {
       else response.end()
     })
   })
+  server.on('close', () => scans.clear())
   server.on('upgrade', (request, socket, head) => {
     if (!sameOrigin(request)) return socket.destroy()
     const url = URL.parse(request.url ?? '/', 'http://localhost')

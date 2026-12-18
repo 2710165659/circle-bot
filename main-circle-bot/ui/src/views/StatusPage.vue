@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
+import { QrcodeSvg } from 'qrcode.vue'
 import type { ManagementOverview } from '../../../shared/ManagementStatus.js'
 import StatusOverview from '../components/StatusOverview.vue'
 import NavIcon from '../components/NavIcon.vue'
@@ -25,21 +26,64 @@ const appId = ref('')
 const secret = ref('')
 const busy = ref(false)
 const formError = ref('')
+interface QrState { id: string; url?: string; appId?: string; error?: string }
+const scanning = ref(false)
+const qr = ref<QrState>()
+let poll: ReturnType<typeof setTimeout>
+let revision = 0
+
+function cancelScan() {
+  revision++
+  clearTimeout(poll)
+  if (qr.value) void request('/api/bots/qr', { action: 'cancel', id: qr.value.id }).catch(() => {})
+  qr.value = undefined
+  scanning.value = false
+  formError.value = ''
+}
+onUnmounted(cancelScan)
+
+async function scan() {
+  cancelScan()
+  scanning.value = true
+  const current = revision
+  async function refresh() {
+    const id = qr.value?.id
+    try {
+      const result = await request<QrState>('/api/bots/qr', { action: id ? 'status' : 'start', id })
+      if (current !== revision || !dialog.value?.open) {
+        if (!id) void request('/api/bots/qr', { action: 'cancel', id: result.id }).catch(() => {})
+        return
+      }
+      qr.value = result
+      if (result.error) formError.value = result.error
+      else if (result.appId) await save(result.id)
+      else poll = setTimeout(refresh, 1500)
+    } catch (error) { if (current === revision) formError.value = errorText(error) }
+  }
+  await refresh()
+}
+
 function add() {
   appId.value = ''
   secret.value = ''
   formError.value = ''
   dialog.value?.showModal()
 }
-async function save() {
+async function save(scanId?: string) {
   if (busy.value) return
   busy.value = true
   formError.value = ''
   try {
-    await request('/api/bots', { appId: appId.value.trim(), clientSecret: secret.value.trim() })
+    if (scanId) {
+      await request('/api/bots/qr', { action: 'save', id: scanId })
+      qr.value = undefined
+    } else await request('/api/bots', { appId: appId.value.trim(), clientSecret: secret.value.trim() })
     dialog.value?.close()
     emit('changed')
-  } catch (error) { formError.value = errorText(error) }
+  } catch (error) {
+    qr.value = undefined
+    formError.value = errorText(error)
+  }
   finally { busy.value = false }
 }
 async function logout() {
@@ -80,15 +124,31 @@ async function logout() {
     </section>
     <StatusOverview v-if="status" :status="status" />
   </div>
-  <dialog ref="dialog" class="modal" aria-labelledby="bot-dialog-title" @close="secret = ''" @cancel="busy && $event.preventDefault()">
-    <form class="modal-box" @submit.prevent="save">
+  <dialog ref="dialog" class="modal" aria-labelledby="bot-dialog-title" @close="secret = ''; cancelScan()" @cancel="busy && $event.preventDefault()">
+    <form class="modal-box" @submit.prevent="!scanning && save()">
       <h2 id="bot-dialog-title" class="text-lg font-semibold">添加 QQ 机器人</h2>
-      <fieldset class="fieldset mt-3 gap-2" :disabled="busy">
+      <div class="tabs tabs-box mt-4 grid grid-cols-2">
+        <button type="button" class="tab" :class="{ 'tab-active': !scanning }" :disabled="busy" @click="cancelScan">AppID + AppSecret</button>
+        <button type="button" class="tab" :class="{ 'tab-active': scanning }" :disabled="busy" @click="!scanning && scan()">QQ 扫码连接</button>
+      </div>
+      <div v-if="scanning" class="mt-5 grid justify-items-center gap-3 text-sm">
+        <p v-if="busy" role="status">正在验证并保存…</p>
+        <template v-else-if="!formError">
+          <QrcodeSvg v-if="qr?.url" :value="qr.url" :size="192" :margin="4" aria-label="QQ 机器人授权二维码" />
+          <span v-else class="loading loading-spinner loading-lg"></span>
+          <p>{{ qr?.url ? '使用手机 QQ 扫码，选择机器人并确认授权。' : '正在获取二维码…' }}</p>
+        </template>
+        <button v-if="!busy" type="button" class="btn btn-ghost btn-sm" :disabled="!qr && !formError" @click="scan">刷新二维码</button>
+      </div>
+      <fieldset v-else class="fieldset mt-3 gap-2" :disabled="busy">
         <label for="bot-app-id" class="label">AppID</label><input id="bot-app-id" v-model="appId" class="input w-full" inputmode="numeric" pattern="[0-9]+" maxlength="32" autocomplete="off" required>
         <label for="bot-app-secret" class="label">AppSecret</label><input id="bot-app-secret" v-model="secret" class="input w-full" type="password" maxlength="512" autocomplete="new-password" required>
       </fieldset>
       <p v-if="formError" class="alert alert-error alert-soft mt-3" role="alert">{{ formError }}</p>
-      <div class="modal-action"><button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button><button class="btn btn-primary" :disabled="busy">{{ busy ? '正在验证…' : '验证并保存' }}</button></div>
+      <div class="modal-action">
+        <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
+        <button v-if="!scanning" class="btn btn-primary" :disabled="busy">{{ busy ? '正在验证…' : '验证并保存' }}</button>
+      </div>
     </form>
   </dialog>
 </template>
