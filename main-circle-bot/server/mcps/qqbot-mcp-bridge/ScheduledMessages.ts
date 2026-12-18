@@ -6,6 +6,12 @@ import type { ScheduledContent } from './tools.js'
 
 interface Job { ref: string; kind: ConversationScope['kind']; target: string; at: number; content: string }
 
+function deliveryTime(value: string) {
+  const at = Date.parse(value)
+  if (!Number.isFinite(at) || at <= Date.now()) throw new Error('Delivery time must be in the future.')
+  return at
+}
+
 export class ScheduledMessages {
   constructor(private readonly store: MessageStore) {
     store.db.exec(`
@@ -15,23 +21,45 @@ export class ScheduledMessages {
       );
       CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled_messages(app_id,status,at);
     `)
+    if (!store.db.prepare('PRAGMA table_info(scheduled_messages)').all().some(column => column.name === 'version')) {
+      store.db.exec('ALTER TABLE scheduled_messages ADD COLUMN version INTEGER NOT NULL DEFAULT 0')
+    }
   }
 
   create(scope: ConversationScope, input: { send_at: string; message: ScheduledContent }) {
-    const at = Date.parse(input.send_at)
-    if (!Number.isFinite(at) || at <= Date.now()) throw new Error('Delivery time must be in the future.')
+    const at = deliveryTime(input.send_at)
     const ref = `s_${randomUUID()}`
-    this.store.db.prepare("INSERT INTO scheduled_messages VALUES (?,?,?,?,?,?,'pending',NULL)")
+    this.store.db.prepare("INSERT INTO scheduled_messages(ref,app_id,kind,target,at,content,status,detail) VALUES (?,?,?,?,?,?,'pending',NULL)")
       .run(ref, scope.appId, scope.kind, scope.target, at, JSON.stringify(input.message))
     return { ok: true, ref, send_at: beijingTime(at) }
+  }
+
+  update(scope: ConversationScope, input: { ref: string; send_at?: string; message?: ScheduledContent; version?: number }) {
+    if (!input.send_at && !input.message) throw new Error('Provide a delivery time or message.')
+    const at = input.send_at ? deliveryTime(input.send_at) : null
+    const row = this.store.db.prepare(`UPDATE scheduled_messages
+      SET at=COALESCE(?,at), content=COALESCE(?,content), version=version+1
+      WHERE ref=? AND app_id=? AND kind=? AND target=? AND status='pending' AND version=COALESCE(?,version)
+      RETURNING at`).get(at, input.message ? JSON.stringify(input.message) : null,
+        input.ref, scope.appId, scope.kind, scope.target, input.version ?? null)
+    if (!row) throw new Error('Pending delivery not found or changed in this conversation.')
+    return { ok: true, ref: input.ref, send_at: beijingTime(Number(row.at)) }
+  }
+
+  delete(scope: ConversationScope, input: Pick<ScheduledMessage, 'ref' | 'status' | 'version'>) {
+    const result = this.store.db.prepare(`DELETE FROM scheduled_messages
+      WHERE ref=? AND app_id=? AND kind=? AND target=? AND status=? AND status!='sending' AND version=?`)
+      .run(input.ref, scope.appId, scope.kind, scope.target, input.status, input.version)
+    if (!result.changes) throw new Error('Scheduled message not found or changed in this conversation.')
+    return { ok: true }
   }
 
   records(scope: ConversationScope | { appId: string }): ScheduledMessage[] {
     const filter = 'kind' in scope ? 'AND kind=? AND target=?' : ''
     const args = 'kind' in scope ? [scope.appId, scope.kind, scope.target] : [scope.appId]
-    const rows = this.store.db.prepare(`SELECT ref,kind,target,at,content,status,detail FROM scheduled_messages
+    const rows = this.store.db.prepare(`SELECT ref,kind,target,at,content,status,detail,version FROM scheduled_messages
       WHERE app_id=? ${filter} ORDER BY status IN ('pending','sending') DESC,
-      CASE WHEN status IN ('pending','sending') THEN at ELSE -at END,ref`).all(...args) as unknown as (Job & Pick<ScheduledMessage, 'status' | 'detail'>)[]
+      CASE WHEN status IN ('pending','sending') THEN at ELSE -at END,ref`).all(...args) as unknown as (Job & Pick<ScheduledMessage, 'status' | 'detail' | 'version'>)[]
     return rows.map(row => ({ ...row, content: JSON.parse(row.content) }))
   }
 

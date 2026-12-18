@@ -23,7 +23,9 @@ const error = ref('')
 const loading = ref(true)
 const dialog = ref<HTMLDialogElement>()
 type Draft = { appId?: string; conversation: string; deleting: boolean } & (
-  { memory?: ConversationMemory; content: string } | { task?: ModelTask; time: string; prompt: string }
+  { memory?: ConversationMemory; content: string }
+  | { task?: ModelTask; time: string; prompt: string }
+  | { delivery?: ScheduledMessage; time: string; type: ScheduledMessage['content']['type']; value: string }
 )
 const draft = ref<Draft>()
 const busy = ref(false)
@@ -85,12 +87,17 @@ function taskTime(timestamp: number) {
   return beijingTime(timestamp).slice(0, 19)
 }
 
-async function open(item?: ModelTask | ConversationMemory, deleting = false) {
+async function open(item?: ModelTask | ConversationMemory | ScheduledMessage, deleting = false) {
   const scope = { appId: appId.value, conversation: item ? key(item.kind, item.target) : selected.value, deleting }
-  if (item && 'content' in item) {
+  if (item && 'ref' in item) {
+    const { content } = item
+    draft.value = { ...scope, delivery: item, time: taskTime(item.at), type: content.type, value: content.type === 'text' ? content.text : content.source }
+  } else if (item && 'content' in item) {
     draft.value = { ...scope, memory: item, content: item.content }
   } else if (item) {
     draft.value = { ...scope, task: item, time: taskTime(item.dueAt), prompt: item.prompt }
+  } else if (schedulesPage.value) {
+    draft.value = { ...scope, time: '', type: 'text', value: '' }
   } else {
     draft.value = tasksPage.value ? { ...scope, time: '', prompt: '' } : { ...scope, content: '' }
   }
@@ -106,6 +113,19 @@ async function persist(entry: Draft) {
     if (entry.deleting) return request('/api/memories/delete', { ...scope, ...version })
     if (!entry.content.trim()) throw new Error('请填写记忆内容。')
     return request('/api/memories', { ...scope, ...version, content: entry.content.trim() })
+  }
+  if ('type' in entry) {
+    const { delivery, time, type } = entry
+    const version = { ref: delivery?.ref, version: delivery?.version }
+    if (entry.deleting) return request('/api/scheduled-messages/delete', { ...scope, ...version, status: delivery?.status })
+    const at = delivery && time === taskTime(delivery.at) ? delivery.at : Date.parse(time + beijingOffset)
+    if (!Number.isFinite(at) || at <= Date.now()) throw new Error('请选择未来的发送时间。')
+    const value = entry.value.trim()
+    if (!value) throw new Error(type === 'text' ? '请填写消息内容。' : '请填写文件路径或链接。')
+    const message = type === 'text' ? { type, text: value } : { type, source: value }
+    await request('/api/scheduled-messages', { ...scope, ...version, send_at: beijingTime(at), message })
+    if (status.value !== 'pending') status.value = ''
+    return
   }
   const { task, time, prompt } = entry
   if (entry.deleting) return request('/api/model-tasks/delete', { ...scope, id: task?.id, status: task?.status })
@@ -154,7 +174,7 @@ onUnmounted(() => { revision++; clearInterval(timer) })
   <Teleport defer to="#page-actions">
     <button class="btn btn-ghost btn-sm btn-square" aria-label="刷新列表" :disabled="loading" @click="load(true)"><NavIcon name="refresh" /></button>
   </Teleport>
-  <PageAdd v-if="!schedulesPage" :label="tasksPage ? '添加定时任务' : '添加记忆'" :disabled="!contacts.length || busy || loading || !!error || (!!selected && !tasksPage && memories.length >= maxMemories)" @click="open()" />
+  <PageAdd :label="schedulesPage ? '添加定时消息' : tasksPage ? '添加定时任务' : '添加记忆'" :disabled="!contacts.length || busy || loading || !!error || (!!selected && page === 'memories' && memories.length >= maxMemories)" @click="open()" />
   <SettingsPage :error="error" :loading="loading">
     <div class="flex min-w-0 flex-wrap items-center gap-3">
       <select v-model="selected" class="select min-w-0 flex-1 sm:max-w-80" aria-label="选择会话">
@@ -184,7 +204,9 @@ onUnmounted(() => { revision++; clearInterval(timer) })
       <li v-for="item in deliveries" :key="item.ref" class="grid min-w-0 gap-2 p-5 wrap-anywhere">
         <div class="flex flex-wrap items-center gap-2 text-sm">
           <span class="badge badge-soft" :class="{ 'badge-success': item.status === 'sent', 'badge-error': item.status === 'failed', 'badge-primary': item.status === 'sending' }">{{ deliveryStates[item.status] }}</span>
-          <span class="min-w-0 flex-1">{{ names.get(key(item.kind, item.target)) ?? item.target }}</span>
+          <span class="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">{{ names.get(key(item.kind, item.target)) ?? item.target }}</span>
+          <button v-if="item.status === 'pending'" class="btn btn-sm btn-ghost text-primary" :disabled="busy" @click="open(item)">编辑</button>
+          <button v-if="item.status !== 'sending'" class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(item, true)">删除</button>
         </div>
         <p v-if="item.content.type === 'text'" class="whitespace-pre-wrap">{{ item.content.text }}</p>
         <p v-else>{{ item.content.type === 'image' ? '图片' : '文件' }} · {{ item.content.source }}</p>
@@ -225,6 +247,36 @@ onUnmounted(() => { revision++; clearInterval(timer) })
           </label>
         </fieldset>
       </template>
+      <fieldset v-else-if="'type' in draft" class="grid min-w-0 gap-4" :disabled="busy">
+        <h2 id="editor-title" class="text-lg font-semibold">{{ draft.deleting ? '删除定时消息' : draft.delivery ? '编辑定时消息' : '添加定时消息' }}</h2>
+        <p v-if="draft.delivery" class="text-sm wrap-anywhere">{{ names.get(draft.conversation) ?? draft.delivery.target }}</p>
+        <label v-else class="field-label">发送会话
+          <select v-model="draft.conversation" class="select w-full min-w-0" required>
+            <option disabled value="">选择群聊或私聊</option>
+            <option v-for="[id, name] in names" :key="id" :value="id">{{ name }}</option>
+          </select>
+        </label>
+        <template v-if="draft.deleting">
+          <p class="max-h-40 overflow-auto rounded-box bg-base-200 p-3 text-sm whitespace-pre-wrap wrap-anywhere">{{ draft.value }}</p>
+          <p>{{ draft.delivery?.status === 'pending' ? '确定取消发送并删除这条定时消息？' : '确定删除这条发送记录？' }}</p>
+        </template>
+        <template v-else>
+          <label class="field-label min-w-0">发送时间（北京时间 UTC+8）
+            <input v-model="draft.time" class="input min-w-0 w-full" type="datetime-local" step="1" required>
+          </label>
+          <label class="field-label">消息类型
+            <select v-model="draft.type" class="select w-full">
+              <option value="text">文字</option><option value="image">图片</option><option value="file">文件</option>
+            </select>
+          </label>
+          <label v-if="draft.type === 'text'" class="field-label">消息内容
+            <textarea v-model="draft.value" class="textarea w-full" rows="5" required></textarea>
+          </label>
+          <label v-else class="field-label">{{ draft.type === 'image' ? '图片' : '文件' }}路径或链接
+            <input v-model="draft.value" class="input w-full" placeholder="会话工作区相对路径或 HTTP(S) 链接" required>
+          </label>
+        </template>
+      </fieldset>
       <fieldset v-else class="grid min-w-0 gap-4" :disabled="busy">
         <h2 id="editor-title" class="text-lg font-semibold">{{ draft.deleting ? '删除定时任务' : draft.task ? '编辑定时任务' : '添加定时任务' }}</h2>
         <p v-if="draft.task" class="text-sm wrap-anywhere">{{ names.get(draft.conversation) ?? draft.task.target }}</p>

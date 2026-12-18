@@ -1,3 +1,4 @@
+import { scheduleSchema } from '../mcps/qqbot-mcp-bridge/tools.js'
 import { fetchModels } from '../custom-agent/fetchModels.js'
 import { generateImage, parseImageSettings } from '../mcps/image/tools.js'
 import { z } from 'zod'
@@ -14,6 +15,9 @@ type Serialize = <T>(action: () => Promise<T>) => Promise<T>
 const conversationScope = z.strictObject({
   appId: z.string().min(1), kind: z.enum(['group', 'private']), target: z.string().min(1),
 })
+const deliveryVersion = conversationScope.extend({ ref: z.string().min(1), version: z.int().nonnegative() })
+const saveDelivery = z.union([conversationScope.extend(scheduleSchema.shape), deliveryVersion.extend(scheduleSchema.shape)])
+const deleteDelivery = deliveryVersion.extend({ status: z.enum(['pending', 'cancelled', 'sent', 'failed']) })
 const memoryContent = z.string().trim().min(1).max(maxMemoryLength)
 const memoryVersion = conversationScope.extend({ id: z.uuid(), updatedAt: z.int().nonnegative() })
 const saveMemory = z.union([
@@ -48,6 +52,27 @@ export async function configurationRoutes(request: IncomingMessage, response: Se
       if (!(error instanceof Error) || 'code' in error) throw error
       const message = 'id' in memory ? '记忆已更新或删除，请刷新列表后重试。' : `每个会话最多保存 ${maxMemories} 条记忆，请先合并或删除已有记忆。`
       return json(response, 409, { error: message })
+    }
+  })
+  if (url.pathname === '/api/scheduled-messages' || url.pathname === '/api/scheduled-messages/delete') return serialize(async () => {
+    if (!header(request, 'content-type')?.startsWith('application/json')) return json(response, 403, { error: '请通过管理页提交定时消息。' })
+    const schema = url.pathname.endsWith('/delete') ? deleteDelivery : saveDelivery
+    let body: unknown
+    try { body = JSON.parse((await rawBody(request)).toString('utf8')) } catch { return json(response, 400, { error: '定时消息格式错误。' }) }
+    const result = schema.safeParse(body)
+    if (!result.success) return json(response, 400, { error: '请检查会话、发送时间和消息内容。' })
+    const delivery = result.data
+    const { appId, kind, target } = delivery
+    if (appId !== bot.appId()) return json(response, 409, { error: '机器人已切换，请刷新列表。' })
+    if (!('ref' in delivery) && !directory.has(appId, kind, target)) return json(response, 404, { error: '当前机器人找不到该会话。' })
+    const scope = { appId, kind, target }
+    try {
+      if ('status' in delivery) return json(response, 200, services.schedules.delete(scope, delivery))
+      if (Date.parse(delivery.send_at) <= Date.now()) return json(response, 400, { error: '请选择未来的发送时间。' })
+      return json(response, 200, 'ref' in delivery ? services.schedules.update(scope, delivery) : services.schedules.create(scope, delivery))
+    } catch (error) {
+      if (!(error instanceof Error) || 'code' in error) throw error
+      return json(response, 409, { error: '定时消息已变更或不存在，请刷新列表后重试。' })
     }
   })
   if (url.pathname === '/api/model-tasks' || url.pathname === '/api/model-tasks/delete') return serialize(async () => {

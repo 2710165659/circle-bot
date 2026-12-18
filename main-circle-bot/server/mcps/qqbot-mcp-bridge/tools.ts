@@ -35,20 +35,22 @@ export const scheduleSchema = z.strictObject({
   send_at: time,
   message: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('text'), text: z.string().trim().min(1) }),
-    z.strictObject({ type: z.literal('image'), source: z.string().min(1) }),
-    z.strictObject({ type: z.literal('file'), source: z.string().min(1) }),
+    z.strictObject({ type: z.literal('image'), source: z.string().trim().min(1) }),
+    z.strictObject({ type: z.literal('file'), source: z.string().trim().min(1) }),
   ]).describe('Text, image or file content to deliver at send_at. Image and file sources must be relative paths in this conversation workspace or HTTP(S) download URLs.'),
 })
+export const scheduleUpdateSchema = scheduleSchema.partial().extend({ ref: z.string().min(1) })
 export const scheduleListSchema = z.strictObject({ limit: z.number().int().min(1).max(100).optional().describe('Maximum number of scheduled messages to return; defaults to 20.'), after: z.string().optional().describe('Pagination cursor returned as next by the previous page.') })
 export const scheduleCancelSchema = z.strictObject({ ref: z.string().describe('Reference of a pending scheduled message to cancel, returned by qq_schedule_send or qq_schedule_list.') })
 export type ScheduledContent = z.infer<typeof scheduleSchema>['message']
-export const scheduledToolNames = ['qq_schedule_send', 'qq_schedule_list', 'qq_schedule_cancel']
+export const scheduledToolNames = ['qq_schedule_send', 'qq_schedule_update', 'qq_schedule_list', 'qq_schedule_cancel']
 
 export const qqTools = [
   { name: 'qq_send', description: 'Deliver a text or Markdown message to the current QQ conversation, optionally quoting a message. You MUST call this tool for users to see a text reply; ordinary assistant output is internal and invisible to QQ users. Send the complete reply once, then finish without repeating it.', schema: sendSchema },
   { name: 'qq_send_image', description: 'Deliver an image to the current QQ conversation, optionally quoting a message. Users see the image only after this delivery tool succeeds; describing an image or printing its path does not send it.', schema: attachmentSchema },
   { name: 'qq_send_file', description: 'Deliver a file to the current QQ conversation, optionally quoting a message. Users receive a file only through this tool; ordinary assistant output and local paths are invisible to them.', schema: attachmentSchema },
   { name: 'qq_schedule_send', description: 'Schedule a text, image or file for future delivery to the current QQ conversation. This schedules delivery and does not send immediately. Use qq_send for any immediate confirmation users need to see.', schema: scheduleSchema },
+  { name: 'qq_schedule_update', description: 'Edit a pending delivery in this conversation by ref. Provide send_at, message or both. The original ref is retained.', schema: scheduleUpdateSchema },
   { name: 'qq_schedule_list', description: 'List pending scheduled messages in the current QQ conversation with pagination. Results are internal; call qq_send to share relevant details with the user.', schema: scheduleListSchema },
   { name: 'qq_schedule_cancel', description: 'Cancel one pending scheduled message in the current QQ conversation using its ref. This cannot recall a message already sent. Use qq_send if the user needs confirmation.', schema: scheduleCancelSchema },
   { name: 'qq_history', description: 'Search received and sent messages in the current QQ conversation with filters and pagination. Returns message references for quoting and attachment lookup. Tool results are internal; use QQ delivery tools to show information to users.', schema: historySchema },

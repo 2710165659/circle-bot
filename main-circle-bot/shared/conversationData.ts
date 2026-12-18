@@ -16,6 +16,7 @@ export interface ScheduledMessage {
   kind: 'group' | 'private'
   target: string
   ref: string
+  version: number
   content: { type: 'text'; text: string } | { type: 'image' | 'file'; source: string }
   at: number
   status: 'pending' | 'sending' | 'sent' | 'cancelled' | 'failed'

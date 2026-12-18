@@ -6,6 +6,9 @@ import { callMemoryTool } from '../server/mcps/memory/tools.js'
 import { callTaskTool } from '../server/mcps/tasks/tools.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
+import { QQBridge } from '../server/mcps/qqbot-mcp-bridge/QQBridge.js'
+import { ConversationPermission } from '../server/mcps/qqbot-mcp-bridge/ConversationPermission.js'
+import type { QQApi } from '../server/qqbot-sdk/QQApi.js'
 import { ScheduledMessages } from '../server/mcps/qqbot-mcp-bridge/ScheduledMessages.js'
 import type { MessageStore } from '../server/mcps/qqbot-mcp-bridge/MessageStore.js'
 import { addResultTime } from '../server/custom-agent/toolResult.js'
@@ -147,4 +150,38 @@ test('全部会话的记忆和定时消息按机器人隔离，单会话保留�
   assert.equal(schedules.records(app).at(-1)?.status, 'cancelled')
   assert.deepEqual(schedules.records(otherScopes[0])[0].content, { type: 'file', source: 'report.txt' })
   assert.equal(schedules.list(otherScopes[0], {}).tasks.length, 0)
+})
+
+test('定时消息支持原位修改并拒绝跨会话、过期表单和发送中的变更', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const store = { db } as MessageStore
+  const schedules = new ScheduledMessages(store)
+  const permission = new ConversationPermission(group, {} as QQApi, '', '', '', new AbortController().signal, () => true)
+  const bridge = new QQBridge(permission, store, { id: 'test', name: 'test' }, () => {}, schedules)
+  await bridge.call('qq_schedule_send', { send_at: '2099-12-31T16:30:00.123Z', message: { type: 'text', text: 'initial' } })
+  const [draft] = schedules.records(group)
+  const { ref } = draft
+  const message = { type: 'file' as const, source: 'report.txt' }
+  for (const other of otherScopes) {
+    assert.throws(() => schedules.update(other, { ref, message }))
+    assert.throws(() => schedules.delete(other, draft))
+  }
+  await assert.rejects(bridge.call('qq_schedule_update', { ref }))
+  await assert.rejects(bridge.call('qq_schedule_update', { ref, send_at: '2000-01-01T00:00:00Z' }))
+  await bridge.call('qq_schedule_update', { ref, message })
+  assert.equal(schedules.records(group)[0].at, draft.at)
+  assert.throws(() => schedules.update(group, { ref, message, version: draft.version }))
+  assert.throws(() => schedules.delete(group, draft))
+  await bridge.call('qq_schedule_update', { ref, send_at: '2099-12-31T18:00:00Z' })
+  assert.deepEqual(schedules.list(group, {}).tasks, [{ ref, message, send_at: '2100-01-01T02:00:00+08:00' }])
+  const [pending] = schedules.records(group)
+  db.exec('UPDATE scheduled_messages SET at=1')
+  assert.deepEqual(schedules.claim(group.appId)?.content, message)
+  assert.throws(() => schedules.update(group, { ref, message }))
+  assert.throws(() => schedules.delete(group, schedules.records(group)[0]))
+  schedules.finish(ref, 'sent')
+  assert.throws(() => schedules.delete(group, pending))
+  schedules.delete(group, schedules.records(group)[0])
+  assert.deepEqual(schedules.records(group), [])
 })

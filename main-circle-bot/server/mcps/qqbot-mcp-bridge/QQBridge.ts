@@ -7,7 +7,7 @@ import type { LiveMessage } from '../../../shared/LiveMessage.js'
 import { ConversationPermission } from './ConversationPermission.js'
 import { MessageStore } from './MessageStore.js'
 import { messageAttachments } from '../../storage/historyMessage.js'
-import { qqTools, sendSchema, historySchema, historyImageSchema, historyImageToolName, attachmentSchema, scheduleSchema, scheduleListSchema, scheduleCancelSchema } from './tools.js'
+import { qqTools, sendSchema, historySchema, historyImageSchema, historyImageToolName, attachmentSchema, scheduleSchema, scheduleUpdateSchema, scheduleListSchema, scheduleCancelSchema } from './tools.js'
 import type { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 
 import type { ScheduledMessages } from './ScheduledMessages.js'
@@ -39,6 +39,7 @@ export class QQBridge {
       }
       const { scope } = this.permission
       if (this.schedules && name === 'qq_schedule_send') return this.schedules.create(scope, scheduleSchema.parse(args))
+      if (this.schedules && name === 'qq_schedule_update') return this.schedules.update(scope, scheduleUpdateSchema.parse(args))
       if (this.schedules && name === 'qq_schedule_list') return this.schedules.list(scope, scheduleListSchema.parse(args))
       if (this.schedules && name === 'qq_schedule_cancel') return this.schedules.cancel(scope, scheduleCancelSchema.parse(args).ref)
       throw new Error('Unknown tool.')
