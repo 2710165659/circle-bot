@@ -114,6 +114,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-model', factory: re
     const models = new Map(data.models.map(model => [model.id, model]))
     const titles = new Map(workspaces.map(item => [item.workspaceId, item.title]))
     const rows = new Map(data.workspaces.map(item => [item.workspaceId, titles.get(item.workspaceId) ?? item.name]))
+    const inherited = new Map(data.workspaces.map(item => [item.workspaceId, item.circleModel]))
     const changed = defaultModel !== data.defaultModel || assignments.size !== data.overrides.length ||
       data.overrides.some(item => assignments.get(item.workspaceId) !== item.modelId)
     const invalid = Array.from(assignments.keys()).filter(id => !rows.has(id) || !models.has(assignments.get(id)))
@@ -123,15 +124,16 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-model', factory: re
       if (filter === 'default' && assignments.has(id)) return false
       return title.toLowerCase().includes(term) || id.toLowerCase().includes(term)
     })
-    function selectModel(id, value, change, inherit = false) {
+    function selectModel(id, value, change, workspaceId) {
       const missing = value && !models.has(value)
-      const fallback = models.get(defaultModel)?.name
+      const fallback = workspaceId && models.get(defaultModel || inherited.get(workspaceId))?.name
+      const label = workspaceId && defaultModel ? '跟随默认' : '跟随 Circle Bot'
       return h('select', {
         id, value, disabled: busy, className: !value ? 'inherited' : undefined,
         'aria-invalid': !!missing, onChange: event => change(event.target.value),
-        title: models.get(value)?.name ?? fallback,
+        title: models.get(value)?.name ?? fallback ?? label,
       },
-      inherit && h('option', { value: '' }, fallback ? `跟随默认 · ${fallback}` : '跟随默认'),
+      h('option', { value: '' }, fallback ? `${label} · ${fallback}` : label),
       missing && h('option', { value, disabled: true }, '模型已删除，请重新选择'),
       data.models.map(model => h('option', { key: model.id, value: model.id }, `${model.name} · ${model.protocol}`)))
     }
@@ -142,7 +144,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-model', factory: re
           h('label', { htmlFor: 'circle-default-model' }, '默认模型'),
           selectModel('circle-default-model', defaultModel, setDefault),
           changed && h('button', { type: 'button', disabled: busy, onClick: () => accept(data) }, '撤销'),
-          h('button', { type: 'submit', disabled: busy || !changed || !models.has(defaultModel) || invalid.length > 0 }, busy ? '保存中…' : '保存')),
+          h('button', { type: 'submit', disabled: busy || !changed || (!!defaultModel && !models.has(defaultModel)) || invalid.length > 0 }, busy ? '保存中…' : '保存')),
         error && h('div', { role: 'alert' }, error),
         invalid.length > 0 && h('div', { role: 'alert' }, '部分工作区或模型已删除，请重新分配或移除失效项。')),
       invalid.filter(id => !rows.has(id)).map(id => h('div', { key: id, className: 'circle-row' },
@@ -156,7 +158,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-plugin-circle-model', factory: re
           h('option', { value: 'default' }, '跟随默认'))),
       visible.map(([id, title]) => h('div', { key: id, className: 'circle-row' },
         h('label', { htmlFor: `circle-model-${id}` }, title),
-        selectModel(`circle-model-${id}`, assignments.get(id) ?? '', value => assign(id, value), true))),
+        selectModel(`circle-model-${id}`, assignments.get(id) ?? '', value => assign(id, value), id))),
       !visible.length && h('p', null, rows.size ? '没有匹配的工作区' : '暂无工作区'))
   }
   return { inject: ['slots'], apply(ctx) {

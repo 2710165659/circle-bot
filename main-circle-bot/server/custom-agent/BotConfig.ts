@@ -1,8 +1,8 @@
 import { memoryTools } from '../mcps/memory/tools.js'
 import { taskTools } from '../mcps/tasks/tools.js'
-import { dataDirectory } from '../config/paths.js'
+import { dataDirectory, providerDirectory } from '../config/paths.js'
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { z } from 'zod'
 import { writeConfig } from './writeConfig.js'
 import type { AIConfig } from './AIConfig.js'
@@ -39,26 +39,30 @@ export type BotEntry = z.infer<typeof schema>['entries'][number]
 
 export class BotConfig {
   readonly file: string
+  private readonly modelFile: string
 
-  constructor(directory = dataDirectory) {
-    this.file = resolve(directory, 'config', 'bots.json')
+  constructor(directory?: string, providers = directory ? resolve(directory, 'config') : providerDirectory) {
+    this.file = resolve(directory ?? dataDirectory, 'config', 'bots.json')
+    this.modelFile = resolve(providers, 'bots.json')
   }
   entries: BotEntry[] = []
 
   async load(aiConfig: AIConfig, skillLibrary?: SkillLibrary) {
-    try {
-      const saved = JSON.parse(await readFile(this.file, 'utf8'))
-      this.entries = schema.parse(saved).entries
+    const saved = await readFile(this.file, 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (saved !== undefined) {
+      this.entries = schema.parse(JSON.parse(saved)).entries
       if (this.entries.some(entry => basePrompt(entry.prompt) !== entry.prompt)) {
         for (const entry of this.entries) entry.prompt = basePrompt(entry.prompt)
         await this.save()
-      }
+      } else await this.syncModels(this.entries)
       if (skillLibrary) {
         const available = new Set(await skillLibrary.ids())
         this.entries = this.entries.map(entry => ({ ...entry, skills: entry.skills.filter(id => available.has(id)) }))
       }
       return
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    }
     const modelId = aiConfig.entries[0]?.id ?? null
     const tools = [
       ...qqTools.map(tool => mcpToolKey('qq', tool.name)),
@@ -96,8 +100,20 @@ export class BotConfig {
         for (const target of entry.people) { if (people.has(target)) throw new Error('同一个私聊只能分配给一个会话配置。'); people.add(target) }
       }
     }
-    await writeConfig(this.file, JSON.stringify({ version: 1, entries }, null, 2))
+    await this.syncModels(entries)
+    try {
+      await writeConfig(this.file, JSON.stringify({ version: 1, entries }, null, 2))
+    } catch (error) {
+      await this.syncModels(this.entries)
+      throw error
+    }
     this.entries = entries
+  }
+
+  private async syncModels(bots: BotEntry[]) {
+    if (!relative(this.file, this.modelFile)) return
+    const entries = bots.map(({ id, enabled, builtin, modelId, groups, people }) => ({ id, enabled, builtin, modelId, groups, people }))
+    await writeConfig(this.modelFile, JSON.stringify({ entries }))
   }
 
   resolve(kind: 'group' | 'private', target: string) {

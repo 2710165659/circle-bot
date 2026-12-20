@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -67,9 +67,14 @@ test('会话配置保存、重新加载和服务端正则校验', async () => {
     }))
     entries[0].trigger = { mode: 'regex', keywords: '', pattern: '^帮助' }
     await config.save({ version: 1, entries })
-    const loaded = new BotConfig(directory)
+    const providers = join(directory, 'providers')
+    const loaded = new BotConfig(directory, providers)
     await loaded.load({} as never)
     assert.deepEqual(loaded.entries[0].trigger, entries[0].trigger)
+    const assignments = async () => JSON.parse(await readFile(join(providers, 'bots.json'), 'utf8')).entries
+    assert.deepEqual((await assignments())[0], { id: 'group', enabled: false, builtin: true, modelId: null, groups: [], people: [] })
+    await loaded.save({ version: 1, entries: [{ ...entries[0], enabled: true, modelId: 'demo' }, entries[1]] })
+    assert.equal((await assignments())[0].modelId, 'demo')
     await assert.rejects(config.save({ version: 1, entries: entries.map(entry => ({ ...entry, trigger: { mode: 'regex', keywords: '', pattern: '[' } })) }))
     assert.equal(config.entries[0].trigger.pattern, '^帮助')
   } finally {
