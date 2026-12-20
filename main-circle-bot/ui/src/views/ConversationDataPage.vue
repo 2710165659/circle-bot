@@ -26,7 +26,7 @@ const dialog = ref<HTMLDialogElement>()
 type Draft = { appId?: string; conversation: string; deleting: boolean } & (
   { memory?: ConversationMemory; content: string }
   | { task?: ModelTask; time: string; repeat: Repeat; prompt: string }
-  | { delivery?: ScheduledMessage; time: string; repeat: Repeat; type: ScheduledMessage['content']['type']; value: string }
+  | { delivery?: ScheduledMessage; rescheduling?: boolean; time: string; repeat: Repeat; type: ScheduledMessage['content']['type']; value: string }
 )
 const draft = ref<Draft>()
 const busy = ref(false)
@@ -93,9 +93,10 @@ async function open(item?: ModelTask | ConversationMemory | ScheduledMessage, de
   const schedule = { time: taskTime(Math.ceil(Date.now() / 60000) * 60000 + 5 * 60000), repeat: 'once' as const }
   if (item && 'ref' in item) {
     const { content } = item
+    const rescheduling = !deleting && item.status !== 'pending'
     draft.value = {
-      ...scope, delivery: item, repeat: item.repeat,
-      time: taskTime(item.at),
+      ...scope, delivery: rescheduling ? undefined : item, rescheduling, repeat: item.repeat,
+      time: rescheduling && item.at <= Date.now() ? schedule.time : taskTime(item.at),
       type: content.type, value: content.type === 'text' ? content.text : content.source,
     }
   } else if (item && 'content' in item) {
@@ -214,6 +215,7 @@ onUnmounted(() => { revision++; clearInterval(timer) })
           <span class="badge badge-soft" :class="{ 'badge-success': item.status === 'sent', 'badge-error': item.status === 'failed', 'badge-primary': item.status === 'sending' }">{{ deliveryStates[item.status] }}</span>
           <span class="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">{{ names.get(key(item.kind, item.target)) ?? item.target }}</span>
           <button v-if="item.status === 'pending'" class="btn btn-sm btn-ghost text-primary" :disabled="busy" @click="open(item)">编辑</button>
+          <button v-else-if="item.status !== 'sending'" class="btn btn-sm btn-ghost text-primary" :disabled="busy" @click="open(item)">编辑为新消息</button>
           <button v-if="item.status !== 'sending'" class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="open(item, true)">删除</button>
         </div>
         <p v-if="item.content.type === 'text'" class="whitespace-pre-wrap">{{ item.content.text }}</p>
@@ -256,7 +258,10 @@ onUnmounted(() => { revision++; clearInterval(timer) })
         </fieldset>
       </template>
       <fieldset v-else-if="'type' in draft" class="grid min-w-0 gap-4" :disabled="busy">
-        <h2 id="editor-title" class="text-lg font-semibold">{{ draft.deleting ? '删除定时消息' : draft.delivery ? '编辑定时消息' : '添加定时消息' }}</h2>
+        <h2 id="editor-title" class="text-lg font-semibold">
+          <template v-if="draft.rescheduling">编辑为新定时消息</template>
+          <template v-else>{{ draft.deleting ? '删除定时消息' : draft.delivery ? '编辑定时消息' : '添加定时消息' }}</template>
+        </h2>
         <p v-if="draft.delivery" class="text-sm wrap-anywhere">{{ names.get(draft.conversation) ?? draft.delivery.target }}</p>
         <label v-else class="field-label">发送会话
           <select v-model="draft.conversation" class="select w-full min-w-0" required>
