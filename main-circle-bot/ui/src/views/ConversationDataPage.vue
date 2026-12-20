@@ -2,12 +2,13 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { contactDisplayName, type ConversationContact } from '../../../shared/ConversationContact.js'
 import { beijingOffset, beijingTime } from '../../../shared/beijingTime.js'
-import { maxMemories, maxMemoryLength, type ConversationMemory, type ModelTask, type ScheduledMessage } from '../../../shared/conversationData.js'
+import { maxMemories, maxMemoryLength, type ConversationMemory, type ModelTask, type Repeat, type ScheduledMessage } from '../../../shared/conversationData.js'
 import { errorText, request } from '../api/request.js'
 import { conversationContacts } from '../api/settings.js'
 import PageAdd from '../components/PageAdd.vue'
 import SettingsPage from '../components/SettingsPage.vue'
 import NavIcon from '../components/NavIcon.vue'
+import SchedulePicker, { repeatLabels } from '../components/SchedulePicker.vue'
 
 const props = defineProps<{ page: 'memories' | 'tasks' | 'schedules' }>()
 const tasksPage = computed(() => props.page === 'tasks')
@@ -24,8 +25,8 @@ const loading = ref(true)
 const dialog = ref<HTMLDialogElement>()
 type Draft = { appId?: string; conversation: string; deleting: boolean } & (
   { memory?: ConversationMemory; content: string }
-  | { task?: ModelTask; time: string; prompt: string }
-  | { delivery?: ScheduledMessage; time: string; type: ScheduledMessage['content']['type']; value: string }
+  | { task?: ModelTask; time: string; repeat: Repeat; prompt: string }
+  | { delivery?: ScheduledMessage; time: string; repeat: Repeat; type: ScheduledMessage['content']['type']; value: string }
 )
 const draft = ref<Draft>()
 const busy = ref(false)
@@ -89,17 +90,22 @@ function taskTime(timestamp: number) {
 
 async function open(item?: ModelTask | ConversationMemory | ScheduledMessage, deleting = false) {
   const scope = { appId: appId.value, conversation: item ? key(item.kind, item.target) : selected.value, deleting }
+  const schedule = { time: taskTime(Math.ceil(Date.now() / 60000) * 60000 + 5 * 60000), repeat: 'once' as const }
   if (item && 'ref' in item) {
     const { content } = item
-    draft.value = { ...scope, delivery: item, time: taskTime(item.at), type: content.type, value: content.type === 'text' ? content.text : content.source }
+    draft.value = {
+      ...scope, delivery: item, repeat: item.repeat,
+      time: taskTime(item.at),
+      type: content.type, value: content.type === 'text' ? content.text : content.source,
+    }
   } else if (item && 'content' in item) {
     draft.value = { ...scope, memory: item, content: item.content }
   } else if (item) {
-    draft.value = { ...scope, task: item, time: taskTime(item.dueAt), prompt: item.prompt }
+    draft.value = { ...scope, task: item, time: taskTime(item.dueAt), repeat: item.repeat, prompt: item.prompt }
   } else if (schedulesPage.value) {
-    draft.value = { ...scope, time: '', type: 'text', value: '' }
+    draft.value = { ...scope, ...schedule, type: 'text', value: '' }
   } else {
-    draft.value = tasksPage.value ? { ...scope, time: '', prompt: '' } : { ...scope, content: '' }
+    draft.value = tasksPage.value ? { ...scope, ...schedule, prompt: '' } : { ...scope, content: '' }
   }
   localError.value = ''
   await nextTick()
@@ -123,16 +129,17 @@ async function persist(entry: Draft) {
     const value = entry.value.trim()
     if (!value) throw new Error(type === 'text' ? '请填写消息内容。' : '请填写文件路径或链接。')
     const message = type === 'text' ? { type, text: value } : { type, source: value }
-    await request('/api/scheduled-messages', { ...scope, ...version, send_at: beijingTime(at), message })
+    await request('/api/scheduled-messages', { ...scope, ...version, send_at: beijingTime(at), message, repeat: entry.repeat })
     if (status.value !== 'pending') status.value = ''
     return
   }
   const { task, time, prompt } = entry
-  if (entry.deleting) return request('/api/model-tasks/delete', { ...scope, id: task?.id, status: task?.status })
+  const version = { id: task?.id, version: task?.version }
+  if (entry.deleting) return request('/api/model-tasks/delete', { ...scope, ...version, status: task?.status })
   const dueAt = task && time === taskTime(task.dueAt) ? task.dueAt : Date.parse(time + beijingOffset)
   if (!Number.isFinite(dueAt) || dueAt <= Date.now()) throw new Error('请选择未来的执行时间。')
   if (!prompt.trim()) throw new Error('请填写任务内容。')
-  await request('/api/model-tasks', { ...scope, id: task?.id, prompt: prompt.trim(), at: beijingTime(dueAt) })
+  await request('/api/model-tasks', { ...scope, ...version, prompt: prompt.trim(), at: beijingTime(dueAt), repeat: entry.repeat })
   if (status.value !== 'pending') status.value = ''
 }
 
@@ -197,9 +204,10 @@ onUnmounted(() => { revision++; clearInterval(timer) })
         </div>
         <p class="whitespace-pre-wrap">{{ task.prompt }}</p>
         <div class="flex flex-wrap gap-x-6 text-xs text-base-content/70">
-          <span>计划时间 {{ date.format(task.dueAt) }}</span><span v-if="task.finishedAt">结束时间 {{ date.format(task.finishedAt) }}</span>
+          <span>{{ repeatLabels[task.repeat] }} · {{ task.status === 'pending' ? '下次执行' : '计划时间' }} {{ date.format(task.dueAt) }}</span>
+          <span v-if="task.finishedAt">{{ task.repeat === 'once' ? '结束时间' : '上次结束' }} {{ date.format(task.finishedAt) }}</span>
         </div>
-        <p v-if="task.error" class="text-sm text-error">{{ task.error }}</p>
+        <p v-if="task.error" class="text-sm text-error">{{ task.repeat === 'once' ? '' : '上次执行失败 · ' }}{{ task.error }}</p>
       </li>
       <li v-for="item in deliveries" :key="item.ref" class="grid min-w-0 gap-2 p-5 wrap-anywhere">
         <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -210,8 +218,8 @@ onUnmounted(() => { revision++; clearInterval(timer) })
         </div>
         <p v-if="item.content.type === 'text'" class="whitespace-pre-wrap">{{ item.content.text }}</p>
         <p v-else>{{ item.content.type === 'image' ? '图片' : '文件' }} · {{ item.content.source }}</p>
-        <p class="text-xs text-base-content/70">计划发送时间 {{ date.format(item.at) }}</p>
-        <p v-if="item.detail" class="text-sm text-error">{{ item.detail }}</p>
+        <p class="text-xs text-base-content/70">{{ repeatLabels[item.repeat] }} · {{ item.status === 'pending' ? '下次发送' : '计划发送时间' }} {{ date.format(item.at) }}</p>
+        <p v-if="item.detail" class="text-sm text-error">{{ item.repeat === 'once' ? '' : '上次发送 · ' }}{{ item.detail }}</p>
       </li>
       <li v-for="memory in memories" :key="memory.id" class="grid gap-2 p-5">
         <p v-if="!selected" class="text-sm text-base-content/70 wrap-anywhere">{{ names.get(key(memory.kind, memory.target)) ?? memory.target }}</p>
@@ -258,12 +266,12 @@ onUnmounted(() => { revision++; clearInterval(timer) })
         </label>
         <template v-if="draft.deleting">
           <p class="max-h-40 overflow-auto rounded-box bg-base-200 p-3 text-sm whitespace-pre-wrap wrap-anywhere">{{ draft.value }}</p>
-          <p>{{ draft.delivery?.status === 'pending' ? '确定取消发送并删除这条定时消息？' : '确定删除这条发送记录？' }}</p>
+          <p v-if="draft.delivery?.status !== 'pending'">确定删除这条发送记录？</p>
+          <p v-else-if="draft.repeat === 'once'">确定取消发送并删除这条定时消息？</p>
+          <p v-else>确定删除这条定时消息并取消后续所有发送？</p>
         </template>
         <template v-else>
-          <label class="field-label min-w-0">发送时间（北京时间 UTC+8）
-            <input v-model="draft.time" class="input min-w-0 w-full" type="datetime-local" step="1" required>
-          </label>
+          <SchedulePicker v-model:time="draft.time" v-model:repeat="draft.repeat" label="发送时间" />
           <label class="field-label">消息类型
             <select v-model="draft.type" class="select w-full">
               <option value="text">文字</option><option value="image">图片</option><option value="file">文件</option>
@@ -288,12 +296,12 @@ onUnmounted(() => { revision++; clearInterval(timer) })
         </label>
         <template v-if="draft.deleting">
           <p class="max-h-40 overflow-auto rounded-box bg-base-200 p-3 text-sm whitespace-pre-wrap wrap-anywhere">{{ draft.prompt }}</p>
-          <p>{{ draft.task?.status === 'pending' ? '确定取消并删除这项任务？' : '确定删除这条执行记录？' }}</p>
+          <p v-if="draft.task?.status !== 'pending'">确定删除这条执行记录？</p>
+          <p v-else-if="draft.repeat === 'once'">确定取消并删除这项任务？</p>
+          <p v-else>确定删除这项任务并取消后续所有执行？</p>
         </template>
         <template v-else>
-          <label class="field-label min-w-0">执行时间（北京时间 UTC+8）
-            <input v-model="draft.time" class="input min-w-0 w-full" type="datetime-local" step="1" required>
-          </label>
+          <SchedulePicker v-model:time="draft.time" v-model:repeat="draft.repeat" label="执行时间" />
           <label class="field-label">任务内容
             <textarea v-model="draft.prompt" class="textarea w-full" rows="5" placeholder="到时唤醒模型执行的指令" maxlength="4000" required></textarea>
           </label>
