@@ -185,3 +185,84 @@ test('定时消息支持原位修改并拒绝跨会话、过期表单和发送�
   schedules.delete(group, schedules.records(group)[0])
   assert.deepEqual(schedules.records(group), [])
 })
+
+test('周期唤醒按原计划跳过错过的周期，失败和重启后继续，过期表单无法覆盖下一次', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const data = new ConversationData(db)
+  const at = '2032-01-02T00:15:00.123+08:00'
+  const due = Date.parse(at)
+  const hour = 3600000
+  let now = due - 1
+  t.mock.method(Date, 'now', () => now)
+  const task = (name: string, args: object) => callTaskTool(data, group, name, args)
+  assert.throws(() => task('task_create', { at, prompt: 'check', repeat: 'invalid' }))
+  task('task_create', { at, prompt: 'check', repeat: 'hourly' })
+  const [{ id, version }] = data.tasks(group)
+  now = due + 5 * hour
+  assert.equal(data.claim(group.appId)?.at, at)
+  assert.equal(data.claim(group.appId), undefined)
+  data.finish(id, 'failed')
+  assert.equal(data.tasks(group)[0].dueAt, due + 6 * hour)
+  assert.equal(data.tasks(group)[0].error, 'failed')
+  assert.throws(() => data.saveTask(group, 'stale', undefined, id, { version }))
+  assert.throws(() => data.deleteTask(group, id, 'pending', version))
+  task('task_update', { id, repeat: 'weekly' })
+  task('task_update', { id, prompt: 'changed' })
+  now = due + 6 * hour
+  assert.equal(data.claim(group.appId)?.prompt, 'changed')
+  const restarted = new ConversationData(db)
+  restarted.recoverInterrupted()
+  const [next] = restarted.tasks(group)
+  assert.equal(next.status, 'pending')
+  assert.equal(next.dueAt, now + 7 * 24 * hour)
+  assert.equal(next.error, 'Service interrupted')
+  task('task_update', { id, repeat: 'once' })
+  now = next.dueAt
+  assert.equal(restarted.claim(group.appId)?.id, id)
+  restarted.finish(id)
+  assert.equal(restarted.tasks(group)[0].status, 'completed')
+  assert.equal(restarted.claim(group.appId), undefined)
+})
+
+test('每月定时消息按北京时间处理闰年和短月，原位编辑保留日期，发送中断后跳到下一次', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const store = { db } as MessageStore
+  const schedules = new ScheduledMessages(store)
+  const permission = new ConversationPermission(group, {} as QQApi, '', '', '', new AbortController().signal, () => true)
+  const bridge = new QQBridge(permission, store, { id: 'test', name: 'test' }, () => {}, schedules)
+  const time = (date: string) => `${date}T00:30:00.123+08:00`
+  let now = Date.parse(time('2032-01-01'))
+  t.mock.method(Date, 'now', () => now)
+  const message = { type: 'text', text: 'check' }
+  await bridge.call('qq_schedule_send', { send_at: time('2032-01-31'), message, repeat: 'monthly' })
+  const [draft] = schedules.records(group)
+  const { ref } = draft
+  now = draft.at
+  assert.equal(schedules.claim(group.appId)?.ref, ref)
+  schedules.finish(ref, 'sent')
+  assert.equal(schedules.claim(group.appId), undefined)
+  assert.throws(() => schedules.delete(group, draft))
+  assert.deepEqual(schedules.list(group, {}).tasks, [{ ref, send_at: time('2032-02-29'), message, repeat: 'monthly' }])
+  const [current] = schedules.records(group)
+  const file = { type: 'file' as const, source: 'report.txt' }
+  schedules.update(group, { ref, version: current.version, send_at: time('2032-02-29'), repeat: 'monthly', message: file })
+  now = current.at
+  assert.deepEqual(schedules.claim(group.appId)?.content, file)
+  schedules.finish(ref, 'failed', 'QQ 403')
+  assert.equal(schedules.list(group, {}).tasks[0].send_at, time('2032-03-31'))
+  now = Date.parse(time('2033-02-02'))
+  assert.equal(schedules.claim(group.appId)?.ref, ref)
+  schedules.recoverInterrupted()
+  assert.equal(schedules.list(group, {}).tasks[0].send_at, time('2033-02-28'))
+  assert.equal(schedules.claim(group.appId), undefined)
+  await bridge.call('qq_schedule_update', { ref, repeat: 'daily' })
+  now = Date.parse(time('2033-02-28'))
+  assert.equal(schedules.claim(group.appId)?.ref, ref)
+  schedules.finish(ref, 'sent')
+  assert.equal(schedules.list(group, {}).tasks[0].send_at, time('2033-03-01'))
+  assert.equal(schedules.records(group)[0].detail, null)
+  await bridge.call('qq_schedule_cancel', { ref })
+  assert.deepEqual(schedules.list(group, {}).tasks, [])
+})

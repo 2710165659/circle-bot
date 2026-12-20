@@ -96,7 +96,7 @@ test('群聊和私聊未命中消息保留历史但不进入模型上下文', as
     aiConfig: { get: () => ({}) }, botConfig: { resolve: () => selected, commandEnabled: () => false },
     groupAgent: { enqueue: (...args: unknown[]) => { enqueued.push(args); return Promise.resolve() }, reset: () => {} },
     dsh: { ensure: async (scope: unknown) => { workspaces.push(scope); return undefined }, start: () => {}, stop: () => {} },
-    mcpConfig: {}, schedules: {}, store, updates: { publish: () => {} }, mode: 'off',
+    mcpConfig: {}, schedules: { recoverInterrupted() {} }, store, updates: { publish: () => {} }, mode: 'off',
   } as unknown as Parameters<typeof createBot>[0]
   const bot = createBot(dependencies)
   QQEvents.receiver = originalReceiver

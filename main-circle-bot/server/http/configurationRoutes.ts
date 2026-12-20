@@ -1,4 +1,5 @@
 import { scheduleSchema } from '../mcps/qqbot-mcp-bridge/tools.js'
+import { repeatSchema } from '../storage/schedule.js'
 import { fetchModels } from '../custom-agent/fetchModels.js'
 import { generateImage, parseImageSettings } from '../mcps/image/tools.js'
 import { z } from 'zod'
@@ -26,8 +27,9 @@ const saveMemory = z.union([
 ])
 const saveTask = conversationScope.extend({
   id: z.uuid().optional(), prompt: z.string().trim().min(1).max(4000), at: z.iso.datetime({ offset: true }),
+  repeat: repeatSchema, version: z.int().nonnegative().optional(),
 })
-const deleteTask = conversationScope.extend({ id: z.uuid(), status: z.enum(['pending', 'completed', 'failed']) })
+const deleteTask = conversationScope.extend({ id: z.uuid(), status: z.enum(['pending', 'completed', 'failed']), version: z.int().nonnegative().optional() })
 
 export async function configurationRoutes(request: IncomingMessage, response: ServerResponse, url: URL, services: ManagementServices, serialize: Serialize) {
   const { aiConfig, botRuntimeConfig, bot, directory, mcpConfig, skillLibrary } = services
@@ -89,9 +91,9 @@ export async function configurationRoutes(request: IncomingMessage, response: Se
       return json(response, 404, { error: '当前机器人找不到该会话。' })
     }
     try {
-      if ('status' in task.data) return json(response, 200, services.store.data.deleteTask(scope, task.data.id, task.data.status))
+      if ('status' in task.data) return json(response, 200, services.store.data.deleteTask(scope, task.data.id, task.data.status, task.data.version))
       if (Date.parse(task.data.at) <= Date.now()) return json(response, 400, { error: '请选择未来的执行时间。' })
-      return json(response, 200, services.store.data.saveTask(scope, task.data.prompt, task.data.at, id))
+      return json(response, 200, services.store.data.saveTask(scope, task.data.prompt, task.data.at, id, task.data))
     } catch {
       return json(response, 409, { error: '任务已变更或不存在，请刷新列表后重试。' })
     }

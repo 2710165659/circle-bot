@@ -58,7 +58,8 @@ npm ci --prefix dsh-circle-bot
 同一来源按到达顺序调度。空闲时立即处理首条消息。每轮将队首连续的用户消息按原顺序作为多条独立输入，一次提交给模型，以最后一条消息关联 QQ 回复和执行轨迹。命令、后台完成事件和定时唤醒分别执行，前后的用户消息分批提交。
 
 - `/stop` 停止当前工作并保留上下文。`/new` 清空模型上下文。长期记忆独立存储。
-- [记忆工具](server/mcps/memory/tools.ts) `memory_*` 管理本会话的偏好。[定时任务工具](server/mcps/tasks/tools.ts) `task_*` 设置一次性模型唤醒。`qq_schedule_send` 到点直接投递预先指定的内容。通过 `qq_schedule_list` 查询待发送消息，使用 `qq_schedule_update` 修改时间或内容，使用 `qq_schedule_cancel` 取消。
+- [记忆工具](server/mcps/memory/tools.ts) `memory_*` 管理本会话的偏好。[定时任务工具](server/mcps/tasks/tools.ts) `task_*` 设置模型唤醒。`qq_schedule_send` 到点直接投递预先指定的内容。通过 `qq_schedule_list` 查询待发送消息，使用 `qq_schedule_update` 修改时间、内容或重复规则，使用 `qq_schedule_cancel` 取消。
+- 两类计划都支持 `repeat`，可选 `once`、`hourly`、`daily`、`weekly`、`monthly`。创建时默认仅一次，更新时省略该字段会沿用现有规则。将 `repeat` 改为 `once` 可在下次触发后结束计划。
 
 ## 验证
 

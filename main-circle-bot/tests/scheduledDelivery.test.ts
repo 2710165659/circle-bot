@@ -24,7 +24,7 @@ test('定时消息发送后按会话通知模型，发送失败不通知，模�
   const otherBot = { ...group, appId: '456' }
   const send_at = '2099-12-31T16:00:00Z'
   const first = schedules.create(group, { send_at, message: { type: 'text', text: '喝水提醒' } })
-  const image = schedules.create(group, { send_at, message: { type: 'image', source: 'https://example.com/photo.png' } })
+  const image = schedules.create(group, { send_at, repeat: 'daily', message: { type: 'image', source: 'https://example.com/photo.png' } })
   const file = schedules.create(privateChat, { send_at, message: { type: 'file', source: 'data:text/plain;name=test.txt;base64,YWJj' } })
   const failed = schedules.create(group, { send_at, message: { type: 'text', text: '发送失败' } })
   schedules.create(otherBot, { send_at, message: { type: 'text', text: '另一个机器人' } })
@@ -103,7 +103,8 @@ test('定时消息发送后按会话通知模型，发送失败不通知，模�
   assert.equal(schedules.records(otherBot)[0].status, 'pending')
   const statuses = new Map(schedules.records(group).map(job => [job.ref, job.status]))
   assert.equal(statuses.get(first.ref), 'sent')
-  assert.equal(statuses.get(image.ref), 'sent')
+  assert.equal(statuses.get(image.ref), 'pending')
+  assert.ok(schedules.records(group).find(job => job.ref === image.ref)!.at > Date.now())
   assert.equal(statuses.get(failed.ref), 'failed')
   groupAgent.reset()
   incoming({

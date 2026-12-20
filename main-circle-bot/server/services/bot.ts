@@ -404,13 +404,14 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
   }
 
   store.data.recoverInterrupted()
+  schedules.recoverInterrupted()
   function dispatchTasks() {
     if (!api || !credentials) return
     for (let index = 0; index < 16; index++) {
       const task = store.data.claim(credentials.appId)
       if (!task) break
       const text = JSON.stringify({
-        event: 'scheduled_task', taskId: task.id, at: task.at, time: beijingTime(), prompt: task.prompt,
+        event: 'scheduled_task', taskId: task.id, at: task.at, repeat: task.repeat, time: beijingTime(), prompt: task.prompt,
       })
       void enqueueEvent(task.scope, text, true).then(
         () => store.data.finish(task.id),
@@ -427,7 +428,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     const { scope } = job
     const text = JSON.stringify({
       event: 'scheduled_message_sent', scheduleRef: job.ref, ref: sent.ref, status: 'sent',
-      at: job.at, time: sent.timestamp, type: job.content.type, text: sent.text,
+      at: job.at, repeat: job.repeat, time: sent.timestamp, type: job.content.type, text: sent.text,
     })
     return groupAgent.enqueue(scope, { text, ref: sent.ref }, async (history, signal, count, run) => {
       const selected = botConfig.resolve(scope.kind, scope.target)
