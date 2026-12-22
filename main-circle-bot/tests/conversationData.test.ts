@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { ConversationData } from '../server/storage/ConversationData.js'
 import { callMemoryTool } from '../server/mcps/memory/tools.js'
 import { callTaskTool } from '../server/mcps/tasks/tools.js'
@@ -10,11 +13,44 @@ import { QQBridge } from '../server/mcps/qqbot-mcp-bridge/QQBridge.js'
 import { ConversationPermission } from '../server/mcps/qqbot-mcp-bridge/ConversationPermission.js'
 import type { QQApi } from '../server/qqbot-sdk/QQApi.js'
 import { ScheduledMessages } from '../server/mcps/qqbot-mcp-bridge/ScheduledMessages.js'
-import type { MessageStore } from '../server/mcps/qqbot-mcp-bridge/MessageStore.js'
+import { MessageStore } from '../server/mcps/qqbot-mcp-bridge/MessageStore.js'
 import { addResultTime } from '../server/custom-agent/toolResult.js'
 
 const group = { appId: '123', kind: 'group' as const, target: 'same' }
 const otherScopes = [{ ...group, kind: 'private' as const }, { ...group, target: 'other' }, { ...group, appId: '456' }]
+
+test('QQ 历史索引回填旧消息，按会话和字面子串分页并同步发送更新与删除', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'circle-search-'))
+  let store = new MessageStore(directory)
+  t.after(() => {
+    store.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  const message = { id: 'one', conversation: group.target, sender: 'user', nickname: 'user', images: [], timestamp: '2026-01-01T00:00:00Z', text: '前缀中文搜索 A"b%_\\ 后缀' }
+  const first = store.save(group, message, 'received', {})
+  store.db.exec('DROP TRIGGER messages_fts_insert; DROP TRIGGER messages_fts_update; DROP TRIGGER messages_fts_delete; DROP TABLE messages_fts')
+  store.close()
+  store = new MessageStore(directory)
+  for (const scope of otherScopes) store.save(scope, message, 'received', {})
+  for (const query of ['中文搜', '搜索', '搜', 'a"B%_\\', ' A"b', '%_\\']) {
+    assert.deepEqual(store.query(group, { query }).messages.map(item => item.ref), [first.ref])
+  }
+  const sent = { ...message, id: 'two', text: '中文搜索 A"b123' }
+  const second = store.save(group, sent, 'sent', {})
+  const page = store.query(group, { query: '中文搜索', limit: 1 })
+  assert.equal(page.next, second.ref)
+  assert.deepEqual(store.query(group, { query: '中文搜索', before: page.next }).messages.map(item => item.ref), [first.ref])
+  assert.equal(store.query(group, { query: '中文搜索', direction: 'sent', contextOnly: true }).messages.length, 1)
+  assert.equal(store.query(group, { query: 'a"b%_' }).messages.length, 1)
+  assert.equal(store.query(group, { query: '搜🙂' }).messages.length, 0)
+  store.save(group, { ...sent, text: '搜🙂更新后' }, 'sent', {})
+  assert.equal(store.query(group, { query: '中文搜索' }).messages.length, 1)
+  assert.equal(store.query(group, { query: '搜🙂' }).messages[0].ref, second.ref)
+  assert.equal(store.query(group, { query: '🙂更新' }).messages[0].ref, second.ref)
+  store.db.prepare('DELETE FROM messages WHERE ref=?').run(first.ref)
+  assert.equal(store.query(group, { query: '中文搜索' }).messages.length, 0)
+  store.db.exec("INSERT INTO messages_fts(messages_fts,rank) VALUES('integrity-check',1)")
+})
 
 test('定时唤醒、QQ 定时发送和记忆按北京时间返回并保留原始时刻', t => {
   const db = new DatabaseSync(':memory:')

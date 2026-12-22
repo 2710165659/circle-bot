@@ -72,8 +72,35 @@ export class MessageStore {
       );
       CREATE TABLE IF NOT EXISTS context_excluded_messages (ref TEXT PRIMARY KEY);
     `)
+    this.initializeSearch()
     this.data = new ConversationData(this.db)
     this.trajectory = new TrajectoryStore(this.db)
+  }
+
+  private initializeSearch() {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='messages_fts'").get()) {
+        this.db.exec(`
+          CREATE VIRTUAL TABLE messages_fts USING fts5(text, content='messages', content_rowid='row_id', tokenize='trigram');
+          CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(rowid,text) VALUES(new.row_id,new.text);
+          END;
+          CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts,rowid,text) VALUES('delete',old.row_id,old.text);
+          END;
+          CREATE TRIGGER messages_fts_update AFTER UPDATE OF text ON messages WHEN old.text<>new.text BEGIN
+            INSERT INTO messages_fts(messages_fts,rowid,text) VALUES('delete',old.row_id,old.text);
+            INSERT INTO messages_fts(rowid,text) VALUES(new.row_id,new.text);
+          END;
+          INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+        `)
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   save(scope: ConversationScope, message: LiveMessage, direction: StoredMessage['direction'], raw: object) {
@@ -218,7 +245,17 @@ export class MessageStore {
   query(scope: ConversationScope, query: HistoryQuery, botId?: string) {
     const where = ['app_id=?', 'kind=?', 'target=?']
     const values: (string | number)[] = [scope.appId, scope.kind, scope.target]
-    if (query.query) { where.push("text LIKE ? ESCAPE '\\'"); values.push(`%${query.query.replace(/[\\%_]/g, '\\$&')}%`) }
+    const keyword = query.query
+    const indexed = keyword && !keyword.includes('\0') && [...keyword].length >= 3
+    const rowId = indexed ? 'messages_fts.rowid' : 'row_id'
+    if (indexed) {
+      where.push('messages_fts MATCH ?')
+      values.push('"' + keyword.replaceAll('"', '""') + '"')
+    }
+    if (keyword) {
+      where.push("messages.text LIKE ? ESCAPE '\\'")
+      values.push(`%${keyword.replace(/[\\%_]/g, '\\$&')}%`)
+    }
     if (query.direction) { where.push('direction=?'); values.push(query.direction) }
     for (const [bound, operator] of [[query.start, '>='], [query.end, '<=']] as const) {
       if (!bound) continue
@@ -233,20 +270,21 @@ export class MessageStore {
     if (query.before) {
       this.find(scope, query.before)
       const row = this.db.prepare('SELECT row_id FROM messages WHERE ref=?').get(query.before) as { row_id: number }
-      where.push('row_id<?')
+      where.push(`${rowId}<?`)
       values.push(row.row_id)
     }
     if (query.after !== undefined) {
-      where.push('row_id>?')
+      where.push(`${rowId}>?`)
       values.push(query.after)
     }
     if (query.contextOnly) {
       where.push('ref NOT IN (SELECT ref FROM context_excluded_messages)')
-      where.push("NOT (direction='sent' AND text='已开启新对话。')")
+      where.push("NOT (direction='sent' AND messages.text='已开启新对话。')")
     }
     if (query.excludeRef) { where.push('ref!=?'); values.push(query.excludeRef) }
     const limit = Math.max(1, Math.min(100, query.limit ?? 20))
-    const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY row_id DESC LIMIT ?`).all(...values, limit + 1)
+    const source = indexed ? 'messages_fts CROSS JOIN messages ON messages.row_id=messages_fts.rowid' : 'messages'
+    const rows = this.db.prepare(`SELECT messages.* FROM ${source} WHERE ${where.join(' AND ')} ORDER BY ${rowId} DESC LIMIT ?`).all(...values, limit + 1)
     const hasMore = rows.length > limit
     const selected = rows.slice(0, limit).map(row => this.decode(row))
     const references = this.references(scope, selected)
