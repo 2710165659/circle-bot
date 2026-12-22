@@ -2,6 +2,7 @@ import { json } from './http.js'
 import { messageActivity, tokenActivity, week } from '../storage/messageActivity.js'
 import { imageUrl } from '../../shared/imageUrl.js'
 import { contextPage, contextReferences } from '../custom-agent/trajectoryContext.js'
+import { contextImage } from '../custom-agent/contextImages.js'
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
 import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { deepSeekTools } from '../mcps/ds-api-mcp/tools.js'
@@ -100,12 +101,21 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
     if (url.pathname === '/api/scheduled-messages') return json(response, 200, services.schedules.records(scope))
     return json(response, 200, url.pathname === '/api/memories' ? store.data.memories(scope) : store.data.tasks(scope))
   }
-  if (url.pathname === '/api/trajectory' || url.pathname === '/api/trajectory/event') {
+  if (url.pathname === '/api/trajectory' || url.pathname === '/api/trajectory/event' || url.pathname === '/api/trajectory/image') {
     const kind = url.searchParams.get('kind')
     const target = url.searchParams.get('target')
     const appId = bot.appId()
     const scope = appId && target && (kind === 'group' || kind === 'private') ? { appId, kind, target } as const : undefined
     const context = scope ? groupAgent.context(scope) : []
+    if (url.pathname === '/api/trajectory/image') {
+      const index = Number(url.searchParams.get('index') ?? -1)
+      const id = url.searchParams.get('id') ?? ''
+      const entry = Number.isSafeInteger(index) && index >= 0 ? context[index] : undefined
+      const image = entry && /^[a-f0-9]{64}$/.test(id) && contextImage(entry, id)
+      if (!image) return json(response, 404, { error: '当前上下文中找不到这张图片。' })
+      response.writeHead(200, { 'Content-Type': image.type, 'Content-Length': image.data.length })
+      return response.end(image.data)
+    }
     if (url.pathname === '/api/trajectory') {
       const view = url.searchParams.get('view') ?? 'messages'
       const before = Number(url.searchParams.get('before') ?? context.length)

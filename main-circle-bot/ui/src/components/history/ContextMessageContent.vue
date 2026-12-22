@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { ConversationContact } from '../../../../shared/ConversationContact.js'
 import type { ContextRow } from './contextPresentation.js'
 import { formatted } from './contextPresentation.js'
+import ContextImage from './ContextImage.vue'
 
-defineProps<{ row: ContextRow }>()
+const props = defineProps<{ row: ContextRow; contact: ConversationContact }>()
 const showRaw = ref(false)
+function imagePath(id: string) {
+  const { kind, id: target } = props.contact
+  return '/api/trajectory/image?' + new URLSearchParams({ kind, target, index: String(props.row.entry.index), id })
+}
 </script>
 
 <template>
@@ -22,6 +28,11 @@ const showRaw = ref(false)
         <p v-else class="context-prose">{{ section.text }}</p>
       </section>
     </template>
+    <ul v-if="row.entry.images?.length" class="flex flex-wrap gap-3">
+      <li v-for="(id, index) in row.entry.images" :key="index" class="min-w-0 max-w-full">
+        <ContextImage :path="imagePath(id)" :label="`图片 ${index + 1}`" />
+      </li>
+    </ul>
     <details class="context-fold context-raw" @toggle="showRaw = ($event.currentTarget as HTMLDetailsElement).open">
       <summary>原始消息</summary>
       <pre v-if="showRaw" class="context-code">{{ formatted(row.entry.content) }}</pre>

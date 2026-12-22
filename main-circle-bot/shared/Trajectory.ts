@@ -25,6 +25,7 @@ export interface TrajectoryContextEntry {
   timestamp: string
   preview: string
   content: unknown
+  images?: string[]
 }
 
 export type ContextView = 'messages' | 'tools' | 'raw'

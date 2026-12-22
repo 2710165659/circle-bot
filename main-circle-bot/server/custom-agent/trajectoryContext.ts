@@ -1,4 +1,5 @@
 import { beijingTime } from '../../shared/beijingTime.js'
+import { contextMessage } from './contextImages.js'
 import type { ContextPage, ContextView, TrajectoryContextEntry } from '../../shared/Trajectory.js'
 import type { ChatEntry } from './GroupAgent.js'
 
@@ -8,11 +9,14 @@ export function contextReferences(context: readonly ChatEntry[]) {
 
 export function trajectoryContext(context: readonly ChatEntry[], offset = 0): TrajectoryContextEntry[] {
   return context.map((entry, index) => {
-    const message = entry.modelInput ?? entry.message
-    const blocks = message && Array.isArray(message.content) ? message.content : []
-    const role = message?.role ?? entry.role
-    const preview = blocks.map(block => block.type === 'toolCall' ? `${block.name} ${JSON.stringify(block.arguments)}` : block.type === 'text' ? block.text : block.type === 'thinking' ? block.thinking : '[image]').join('\n') || entry.text || (typeof message?.content === 'string' ? message.content : '')
-    return { kind: 'context', index: offset + index, role, contextPrompt: entry.contextPrompt, timestamp: beijingTime(entry.timestamp), preview, content: message ?? { role: entry.role, content: entry.text, timestamp: entry.timestamp } }
+    const { message, images } = contextMessage(entry)
+    const preview = typeof message.content === 'string' ? message.content : message.content.map(block =>
+      block.type === 'toolCall' ? block.name : block.type === 'text' ? block.text : block.type === 'thinking' ? block.thinking : '[图片]'
+    ).join('\n')
+    return {
+      kind: 'context', index: offset + index, role: message.role, contextPrompt: entry.contextPrompt, timestamp: beijingTime(entry.timestamp),
+      preview: preview.slice(0, 512), content: message, images: images.length ? images.map(image => image.id) : undefined,
+    }
   })
 }
 

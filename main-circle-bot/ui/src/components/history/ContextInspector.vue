@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ContextPage, ContextView } from '../../../../shared/Trajectory.js'
+import type { ConversationContact } from '../../../../shared/ConversationContact.js'
 import { contextRow, formatted } from './contextPresentation.js'
 import HistoryTrajectory from './HistoryTrajectory.vue'
 
-const props = defineProps<{ page: ContextPage; paging: boolean }>()
+const props = defineProps<{ page: ContextPage; contact: ConversationContact; paging: boolean }>()
 const emit = defineEmits<{ earlier: [] }>()
 const mode = defineModel<ContextView>({ required: true })
 const search = ref('')
@@ -23,7 +24,7 @@ const raw = computed(() => formatted(props.page.entries.map(entry => entry.conte
     <div v-if="page.before" class="text-center">
       <button type="button" class="btn btn-sm btn-ghost my-2" :disabled="paging" @click="emit('earlier')">{{ paging ? '正在加载…' : '查看更早消息' }}</button>
     </div>
-    <HistoryTrajectory :entries="page.entries" />
+    <HistoryTrajectory :entries="page.entries" :contact="contact" />
   </template>
   <div v-else-if="mode === 'tools'" class="p-4">
     <input v-if="tools.length" v-model="search" type="search" class="input input-sm mb-3 w-full" placeholder="搜索工具名称或描述" aria-label="搜索工具名称或描述">
@@ -34,7 +35,10 @@ const raw = computed(() => formatted(props.page.entries.map(entry => entry.conte
     </details>
     <p v-if="!matches.length" class="text-sm text-base-content/65">{{ tools.length ? '没有匹配项' : '当前上下文中没有工具定义' }}</p>
   </div>
-  <pre v-else class="m-4">{{ raw }}</pre>
+  <template v-else>
+    <p v-if="page.entries.some(entry => entry.images?.length)" class="mx-4 mt-4 text-xs text-base-content/70">图片数据以编号代替，可在「消息」中展开对应记录查看。</p>
+    <pre class="m-4">{{ raw }}</pre>
+  </template>
 </template>
 
 <style scoped>

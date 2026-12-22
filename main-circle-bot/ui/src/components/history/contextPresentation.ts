@@ -93,7 +93,6 @@ export function contextRow(entry: TrajectoryContextEntry): ContextRow {
     meta.push(`输入 ${usage.input ?? 0} · 输出 ${usage.output ?? 0} tokens`)
     sections.push({ label: 'Token 用量', text: formatted(usage), code: true, folded: true })
   }
-  const images = blocks.filter(block => block.type === 'image').length
-  if (images) sections.push({ label: '图片内容', text: `${images} 张图片，数据保留在原始消息中。` })
+  if (entry.images?.length) meta.push(`${entry.images.length} 张图片`)
   return { entry, label, tone, status, preview: preview || '无文本正文', sections, tools, meta }
 }

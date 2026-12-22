@@ -6,6 +6,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { contextPage } from '../server/custom-agent/trajectoryContext.js'
+import { contextImage } from '../server/custom-agent/contextImages.js'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import { generateReply } from '../server/custom-agent/generateReply.js'
@@ -95,4 +96,31 @@ test('模型上下文分页保留原始下标，工具和完整 JSON 按需读�
   assert.equal(contextPage(context, 'tools').entries.length, 1)
   assert.equal(contextPage(context, 'raw').entries.length, 48)
   assert.notEqual(contextPage([], 'messages').contextId, latest.contextId)
+})
+
+test('上下文列表只返回图片编号，按实际模型输入、工具结果和后台事件分别取图', () => {
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, ...Array(8192).fill(42)])
+  const image = { type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' }
+  const jpeg = { type: 'image' as const, data: '/9j/AA==', mimeType: 'image/jpeg' }
+  const context = [
+    { role: 'user' as const, timestamp: 1, text: 'original', modelInput: { role: 'user' as const, content: [{ type: 'text' as const, text: 'seen' }, image, jpeg], timestamp: 1 } },
+    { role: 'assistant' as const, timestamp: 2, text: '', message: { role: 'toolResult' as const, content: [image], toolCallId: 'id', toolName: 'workspace', isError: false, timestamp: 2 } },
+    { role: 'system' as const, timestamp: 3, text: JSON.stringify({ event: 'tool_task_completed', result: [image] }) },
+    { role: 'user' as const, timestamp: 4, text: 'data:image/png;base64,' + image.data },
+  ]
+  const original = structuredClone(context)
+  for (const view of ['messages', 'raw'] as const) {
+    const page = contextPage(context, view)
+    assert.ok(JSON.stringify(page).length < 2500)
+    assert.equal(JSON.stringify(page).includes(image.data), false)
+    assert.match(page.entries[0].preview, /seen/)
+    assert.deepEqual(page.entries.map(entry => entry.images?.length), [2, 1, 1, 1])
+    for (const entry of page.entries) {
+      const id = entry.images![0]
+      assert.deepEqual(contextImage(context[entry.index], id), { data: png, type: 'image/png' })
+      assert.equal(contextImage({ role: 'user', timestamp: 5, text: 'changed' }, id), undefined)
+    }
+    assert.equal(contextImage(context[0], page.entries[0].images![1])?.type, 'image/jpeg')
+  }
+  assert.deepEqual(context, original)
 })

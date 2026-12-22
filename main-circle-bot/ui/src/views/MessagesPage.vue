@@ -120,7 +120,7 @@ async function switchView() {
         <div ref="log" @scroll="onScroll" class="min-h-0 flex-1 overflow-y-auto" :class="{ 'trajectory-log': trajectory }" :aria-label="trajectory ? '模型上下文' : '消息列表'" tabindex="0">
           <template v-if="trajectory">
             <p v-if="trajectoryError" class="px-3 py-2 pr-14 text-sm text-error" role="alert">{{ trajectoryError }}</p>
-            <ContextInspector v-if="page?.total" v-model="mode" :key="page.contextId" :page="page" :paging="contextPaging" @earlier="earlierContext" />
+            <ContextInspector v-if="page?.total" v-model="mode" :key="page.contextId" :page="page" :contact="selected" :paging="contextPaging" @earlier="earlierContext" />
             <p v-else-if="!trajectoryError" class="p-4 pr-14 text-sm text-base-content/70" role="status">{{ page ? '当前会话暂无模型上下文' : '正在读取模型上下文…' }}</p>
           </template>
           <div v-else class="p-4 sm:p-6">

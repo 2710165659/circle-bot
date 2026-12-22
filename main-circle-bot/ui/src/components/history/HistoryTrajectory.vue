@@ -1,18 +1,24 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
+import type { ConversationContact } from '../../../../shared/ConversationContact.js'
 import type { TrajectoryContextEntry } from '../../../../shared/Trajectory.js'
 import { messageTime } from './historyMessageDisplay.js'
 import { contextRow } from './contextPresentation.js'
 import ContextMessageContent from './ContextMessageContent.vue'
 
-const props = defineProps<{ entries: TrajectoryContextEntry[] }>()
+const props = defineProps<{ entries: TrajectoryContextEntry[]; contact: ConversationContact }>()
 const rows = computed(() => props.entries.map(contextRow))
+const expanded = reactive(new Set<number>())
+function toggle(event: Event, index: number) {
+  if ((event.currentTarget as HTMLDetailsElement).open) expanded.add(index)
+  else expanded.delete(index)
+}
 </script>
 
 <template>
   <ol class="context-list" aria-label="当前模型上下文">
     <li v-for="row in rows" :key="row.entry.index" class="context-row" :data-tone="row.tone">
-      <details class="context-entry">
+      <details class="context-entry" @toggle="toggle($event, row.entry.index)">
         <summary class="context-heading">
           <span class="context-index">{{ String(row.entry.index + 1).padStart(2, '0') }}</span>
           <span class="context-marker" aria-hidden="true"></span>
@@ -22,7 +28,7 @@ const rows = computed(() => props.entries.map(contextRow))
           <time :datetime="row.entry.timestamp">{{ messageTime(row.entry.timestamp) }}</time>
           <svg class="context-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
         </summary>
-        <ContextMessageContent :row="row" />
+        <ContextMessageContent v-if="expanded.has(row.entry.index)" :row="row" :contact="contact" />
       </details>
     </li>
   </ol>

@@ -1,10 +1,10 @@
-export async function fetchManagement(path: string, body?: object) {
+export async function fetchManagement(path: string, body?: object, signal?: AbortSignal) {
   const token = localStorage.getItem('management-token')
   const headers = new Headers(body === undefined ? undefined : { 'Content-Type': 'application/json' })
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const response = await fetch(path, {
     cache: 'no-store',
-    headers,
+    headers, signal,
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
   })
   if (!response.ok) {
