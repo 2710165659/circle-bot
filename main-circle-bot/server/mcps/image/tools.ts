@@ -10,13 +10,13 @@ const maxBytes = 16 * 1024 * 1024
 const imageSize = z.string().trim().regex(/^(?:auto|[1-9]\d{1,4}x[1-9]\d{1,4})$/)
 const generateSchema = z.strictObject({
   prompt: z.string().trim().min(1).max(32000),
-  path: z.string().trim().min(1).max(512).optional().describe('Optional workspace-relative filename or path such as art/poster.png. Omit for a unique name in the workspace root.'),
-  size: imageSize.optional().describe('Override the configured size for this image. Use WIDTHxHEIGHT such as 1536x1024 (landscape), 1024x1536 (portrait), 1024x1024 or auto.'),
-  quality: z.enum(['auto', 'low', 'medium', 'high', 'standard', 'hd']).optional().describe('Override configured quality. GPT Image: auto, low, medium, high. DALL-E: standard or hd.'),
-  background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Transparent backgrounds require a model supporting transparency and PNG or WebP.'),
-  output_format: z.enum(['png', 'jpeg', 'webp']).optional().describe('Encoded image format for compatible GPT Image models.'),
-  output_compression: z.int().min(0).max(100).optional().describe('Compression level from 0 to 100. Set output_format to jpeg or webp.'),
-  style: z.enum(['vivid', 'natural']).optional().describe('DALL-E 3 style only. For other models describe the style in the prompt.'),
+  path: z.string().trim().min(1).max(512).optional().describe('Relative path. Defaults to a unique name.'),
+  size: imageSize.optional().describe('WIDTHxHEIGHT or auto.'),
+  quality: z.enum(['auto', 'low', 'medium', 'high', 'standard', 'hd']).optional().describe('GPT Image uses auto/low/medium/high, DALL-E standard/hd.'),
+  background: z.enum(['auto', 'opaque', 'transparent']).optional().describe('Transparency requires PNG or WebP.'),
+  output_format: z.enum(['png', 'jpeg', 'webp']).optional(),
+  output_compression: z.int().min(0).max(100).optional().describe('JPEG or WebP only.'),
+  style: z.enum(['vivid', 'natural']).optional().describe('DALL-E 3 only.'),
 }).superRefine((args, ctx) => {
   if (args.output_compression !== undefined && args.output_format !== 'jpeg' && args.output_format !== 'webp') {
     ctx.addIssue({ code: 'custom', path: ['output_compression'], message: 'output_compression 需要指定 jpeg 或 webp 格式。' })
@@ -28,7 +28,7 @@ const generateSchema = z.strictObject({
 
 export const imageTools = [{
   name: 'image_generate',
-  description: 'Generate one image in this conversation workspace. Set size and other optional parameters only when needed and supported by the configured provider. Use the returned path as qq_send_image source to deliver it. Temporary gateway errors are retried internally. Do not repeat failed requests automatically.',
+  description: 'Generate one workspace image. Override defaults only as needed.',
   schema: generateSchema,
 }]
 

@@ -115,7 +115,7 @@ for (const failed of [false, true]) {
     assert.equal(event.time, event.finishedAt)
     assert.equal(event.status, failed ? 'error' : 'completed')
     assert.equal(event.instruction, undefined)
-    assert.match(runtimePrompt(scope.kind), failed ? /qq_send to report/ : /qq_send_image with the returned path/)
+    assert.match(runtimePrompt(scope.kind), failed ? /report failure/ : /qq_send \(type=image\)/)
     assert.deepEqual((await queryTask(agent, scope, {})).tasks, [])
     const final = await queryTask(agent, scope, { taskId })
     assert.equal(final.status, event.status)

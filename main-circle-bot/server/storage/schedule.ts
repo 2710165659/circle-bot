@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { beijingOffsetMs } from '../../shared/beijingTime.js'
 import { repeatOptions, type Repeat } from '../../shared/conversationData.js'
 
-export const repeatSchema = z.enum(repeatOptions).optional().describe('Repeat from the scheduled Beijing time. Omit to keep the current rule on update. Use once to stop repeating after the next occurrence. Monthly schedules use the last day of shorter months.')
+export const repeatSchema = z.enum(repeatOptions).optional().describe('Omit on update to keep. Monthly clamps to month end.')
 
 const hour = 3_600_000
 const intervals = { hourly: hour, daily: 24 * hour, weekly: 7 * 24 * hour }

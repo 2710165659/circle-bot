@@ -44,7 +44,7 @@ export class WorkspaceIntegration {
       if (!type) throw new Error('Expected a PNG, JPEG, WebP or GIF image.')
       return { type: 'image' as const, mimeType: type, data: result.data! }
     }
-    if (result.content === undefined) throw new Error('Expected a text file. Use workspace_read_image for images.')
+    if (result.content === undefined) throw new Error('Expected a text file. Use workspace with action=read_image for images.')
     return { path, content: result.content }
   }
 

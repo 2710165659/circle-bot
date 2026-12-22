@@ -3,17 +3,17 @@ import { z } from 'zod'
 import { basename } from 'node:path'
 
 const searchSchema = z.strictObject({
-  query: z.string().trim().min(1).max(128).describe('Search query, up to 128 characters. Supports site:, -site: and quoted exact phrases.'),
-  count: z.number().int().min(1).max(50).optional().describe('Maximum number of search results, from 1 to 50; defaults to 10.'),
-  ori_question: z.string().trim().min(1).max(128).nullable().optional().describe('Original user question that motivated this search, up to 128 characters. Optional; omit when unavailable.'),
-  localization: z.string().optional().describe('Optional IP address used to prioritize geographically relevant results.'),
-  need_content: z.boolean().optional().describe('When true, request webpage content in addition to search results.'),
+  query: z.string().trim().min(1).max(128),
+  count: z.number().int().min(1).max(50).optional().describe('Default 10.'),
+  ori_question: z.string().trim().min(1).max(128).nullable().optional().describe('Original user question.'),
+  localization: z.string().optional().describe('IP for local results.'),
+  need_content: z.boolean().optional().describe('Include page content.'),
 })
 
-const fetchSchema = z.strictObject({ url: z.string().url().describe('Full HTTP or HTTPS URL of the webpage to retrieve.') })
+const fetchSchema = z.strictObject({ url: z.string().url().describe('HTTP(S) URL.') })
 const ocrSchema = z.strictObject({
-  file: z.string().min(1).describe('Direct HTTPS download URL or base64 data URL of the document/image, up to 50 MB. HTTPS redirects and local paths are not supported. QQ group attachment URLs may be resolved by the bridge.'),
-  purpose: z.enum(['text_recognition', 'rich_layout_recognition']).default('text_recognition').describe('OCR mode: text_recognition for text extraction; rich_layout_recognition to preserve richer layout information. Defaults to text_recognition.'),
+  file: z.string().min(1).describe('Direct HTTPS or base64 data URL, up to 50 MB. No local paths or redirects.'),
+  purpose: z.enum(['text_recognition', 'rich_layout_recognition']).default('text_recognition'),
 })
 
 export const deepSeekTools = [

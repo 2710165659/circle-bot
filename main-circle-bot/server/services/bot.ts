@@ -104,7 +104,7 @@ export function createBot({ dsh, accountConfig, aiConfig, botConfig, groupAgent,
     const memories = store.data.modelMemories(scope)
     return {
       prompt: selected.prompt.trim() ? selected.prompt : defaultPrompts[scope.kind],
-      instructions: runtimePrompt(scope.kind, skills),
+      instructions: runtimePrompt(scope.kind, skills, selected.tools),
       memory: memories.length ? JSON.stringify({ event: 'global_memory', memories }) : undefined,
     }
   }

@@ -24,6 +24,7 @@ import type { MCPEntry } from './MCPConfig.js'
 import { historyImageToolName } from './tools.js'
 import { callDeepSeek, deepSeekTools } from '../ds-api-mcp/tools.js'
 import { workspaceTools } from '../../../shared/workspaceTools.js'
+import { modelTools } from './modelTools.js'
 
 export async function connectRemote(entry: MCPEntry) {
   const client = new Client({ name: 'circle-bot', version: '1.0.0' })
@@ -162,7 +163,7 @@ export class MCPRuntime {
         }
         const client = connected.client
         for (const tool of await listTools(client)) {
-          if (!this.multimodal && entry.id === 'workspace' && tool.name === 'workspace_read_image') continue
+          if (!this.multimodal && entry.transport === 'builtin' && [historyImageToolName, 'workspace_read_image'].includes(tool.name)) continue
           if (entry.tools && !entry.tools.includes(tool.name)) continue
           if (entry.transport !== 'builtin' && !this.allowed(mcpToolKey(entry.id)) && !this.allowed(mcpToolKey(entry.id, tool.name))) continue
           if (entry.transport === 'builtin' && !this.allowed(mcpToolKey(entry.id, tool.name))) continue
@@ -205,7 +206,7 @@ export class MCPRuntime {
         if (entry.transport === 'builtin') throw new Error(this.error)
       }
     }
-    return tools
+    return modelTools(tools)
   }
 
   async close() {

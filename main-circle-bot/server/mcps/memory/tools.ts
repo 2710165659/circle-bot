@@ -10,12 +10,11 @@ const byId = z.strictObject({ id })
 const addMemory = z.strictObject({ content })
 const updateMemory = z.strictObject({ id, content })
 
-export const memoryPolicy = 'Prioritize lasting instructions about your persona, tone, wording, formatting, how to help, and when to speak or stay silent. Keep user facts only when useful for future replies. Avoid secrets, transient requests and duplicates.'
 export const memoryTools = [
-  { name: 'memory_list', description: 'List memories for this conversation before changing them.', schema: empty },
-  { name: 'memory_add', description: 'Remember a preference in this conversation. ' + memoryPolicy, schema: addMemory },
-  { name: 'memory_update', description: 'Replace an existing memory by ID when preferences change. ' + memoryPolicy, schema: updateMemory },
-  { name: 'memory_delete', description: 'Forget a memory in this conversation by ID.', schema: byId },
+  { name: 'memory_list', description: 'List', schema: empty },
+  { name: 'memory_add', description: 'Add', schema: addMemory },
+  { name: 'memory_update', description: 'Update', schema: updateMemory },
+  { name: 'memory_delete', description: 'Delete', schema: byId },
 ]
 
 export function callMemoryTool(data: ConversationData, scope: ConversationScope, name: string, args: unknown) {

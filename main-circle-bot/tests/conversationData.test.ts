@@ -10,6 +10,8 @@ import { callTaskTool } from '../server/mcps/tasks/tools.js'
 import { GroupAgent } from '../server/custom-agent/GroupAgent.js'
 import { ModelContextStore } from '../server/storage/ModelContextStore.js'
 import { QQBridge } from '../server/mcps/qqbot-mcp-bridge/QQBridge.js'
+import { MCPConfig } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
+import { MCPRuntime } from '../server/mcps/qqbot-mcp-bridge/MCPRuntime.js'
 import { ConversationPermission } from '../server/mcps/qqbot-mcp-bridge/ConversationPermission.js'
 import type { QQApi } from '../server/qqbot-sdk/QQApi.js'
 import { ScheduledMessages } from '../server/mcps/qqbot-mcp-bridge/ScheduledMessages.js'
@@ -188,6 +190,36 @@ test('全部会话的记忆和定时消息按机器人隔离，单会话保留�
   assert.equal(schedules.list(otherScopes[0], {}).tasks.length, 0)
 })
 
+test('合并工具只声明会话获准的操作，保留严格参数校验和后台权限', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const data = new ConversationData(db)
+  const signal = new AbortController().signal
+  const permission = new ConversationPermission(group, {} as QQApi, '', '', '', signal, () => true)
+  const bridge = new QQBridge(permission, { db, data } as MessageStore, { id: 'test', name: 'test' }, () => {})
+  const grants = new Set(['memory_add', 'memory_list', 'task_create', 'task_list', 'qq_history', 'qq_view_image', 'workspace_read', 'workspace_read_image'])
+  const runtime = new MCPRuntime(new MCPConfig().entries, bridge, key => grants.has(key.split('/')[1]))
+  t.after(() => runtime.close())
+  const tools = await runtime.tools(signal)
+  assert.deepEqual(tools.map(tool => tool.name), ['qq_history', 'workspace', 'memory', 'task'])
+  const [history, workspace, memory, task] = tools
+  assert.ok(!('pattern' in history.parameters.properties.start))
+  assert.ok(!('$schema' in history.parameters))
+  await assert.rejects(history.execute('a', { start: 'invalid' }, signal), /Invalid tool arguments/)
+  assert.deepEqual(workspace.parameters.properties.action.enum, ['read'])
+  await assert.rejects(workspace.execute('b', { action: 'read_image', path: 'a.png' }, signal), /disabled/)
+  await memory.execute('c', { action: 'add', content: 'brief' }, signal)
+  const [saved] = data.memories(group)
+  await assert.rejects(memory.execute('d', { action: 'delete', id: saved.id }, signal), /disabled/)
+  await assert.rejects(memory.execute('e', { action: 'list', content: 'extra' }, signal))
+  grants.delete('memory_add')
+  await assert.rejects(memory.execute('f', { action: 'add', content: 'long' }, signal), /disabled/)
+  assert.equal(data.memories(group).length, 1)
+  await task.execute('g', { action: 'create', at: '2099-01-01T12:00:00+08:00', prompt: 'check' }, signal)
+  assert.equal(data.tasks(group)[0].prompt, 'check')
+  assert.equal(data.tasks(otherScopes[0]).length, 0)
+})
+
 test('定时消息支持原位修改并拒绝跨会话、过期表单和发送中的变更', async t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
@@ -195,7 +227,11 @@ test('定时消息支持原位修改并拒绝跨会话、过期表单和发送�
   const schedules = new ScheduledMessages(store)
   const permission = new ConversationPermission(group, {} as QQApi, '', '', '', new AbortController().signal, () => true)
   const bridge = new QQBridge(permission, store, { id: 'test', name: 'test' }, () => {}, schedules)
-  await bridge.call('qq_schedule_send', { send_at: '2099-12-31T16:30:00.123Z', message: { type: 'text', text: 'initial' } })
+  const runtime = new MCPRuntime(new MCPConfig().entries, bridge, key => key.startsWith('mcp:qq/qq_schedule_'))
+  t.after(() => runtime.close())
+  const [schedule] = await runtime.tools(permission.signal)
+  assert.equal(schedule.name, 'qq_schedule')
+  await schedule.execute('create', { action: 'create', send_at: '2099-12-31T16:30:00.123Z', message: { type: 'text', text: 'initial' } }, permission.signal)
   const [draft] = schedules.records(group)
   const { ref } = draft
   const message = { type: 'file' as const, source: 'report.txt' }
@@ -205,7 +241,7 @@ test('定时消息支持原位修改并拒绝跨会话、过期表单和发送�
   }
   await assert.rejects(bridge.call('qq_schedule_update', { ref }))
   await assert.rejects(bridge.call('qq_schedule_update', { ref, send_at: '2000-01-01T00:00:00Z' }))
-  await bridge.call('qq_schedule_update', { ref, message })
+  await schedule.execute('edit', { action: 'update', ref, message }, permission.signal)
   assert.equal(schedules.records(group)[0].at, draft.at)
   assert.throws(() => schedules.update(group, { ref, message, version: draft.version }))
   assert.throws(() => schedules.delete(group, draft))

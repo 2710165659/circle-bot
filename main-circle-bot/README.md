@@ -18,13 +18,13 @@ npm ci --prefix dsh-circle-bot
 1. 在「状态」添加 QQ 机器人，在「AI 配置 → 模型」保存模型并测试连接。
 2. 在「会话配置」选择回复模型、触发条件和可用工具，启用群聊或私聊配置。自定义配置优先于对应兜底配置。
 3. 需要子任务时启用 `dsh_send` 和工作区工具。上传 Skill 后在会话中勾选，下一次模型请求会同步资源。
-4. 在「对话记录 → 模型上下文」核对实际请求。QQ 用户通过 `qq_send`、`qq_send_image` 和 `qq_send_file` 收到回复。
+4. 在「对话记录 → 模型上下文」核对实际请求。`qq_send` 的 `type` 选 `text`、`image` 或 `file`。文本填 `text`，图片和文件填 `source`。普通模型文本仅供内部使用。
 
 ## 图片生成
 
 在「AI 配置 → MCP → 图片生成」填写 OpenAI 兼容服务的 Base URL、API Key 和模型，可选默认尺寸与质量。测试使用当前表单实际请求一张图片，仅在弹窗预览。保存后在「会话配置 → 可用工具」勾选 `image_generate`。
 
-每次调用生成一张图，只需传入 `prompt`。`path` 可填文件名或相对路径，省略时在当前会话工作区根目录自动命名。把返回的实际路径作为 `qq_send_image` 的 `source` 即可发送。
+每次调用生成一张图。只传 `prompt` 即可文生图。`path` 可填文件名或相对路径，省略时在当前会话工作区根目录自动命名。用返回的实际路径调用 `qq_send({"type":"image","source":"art/sunset.webp"})` 即可发送。
 
 ```json
 {
@@ -49,7 +49,7 @@ npm ci --prefix dsh-circle-bot
 
 在「会话配置 → 可用工具 → 工作区」勾选 `workspace_task`。模型可用 `workspace_task({})` 查看本会话仍在运行的后台工具，或用 `workspace_task({"taskId":"调用回执中的 ID"})` 查询单项。查询本身立即返回。
 
-任务结束后，模型会收到带相同 `taskId` 的系统事件，`completed` 表示成功，`error` 表示失败。生图成功时事件包含工作区路径，失败时包含错误原因。当前会话在内存中保留最近 20 个已结束任务的查询信息，查不到时返回 `not_found`。DSH 子会话由 `dsh_status` 查询，定时任务由 `task_list` 查询。
+任务结束后，模型会收到带相同 `taskId` 的系统事件，`completed` 表示成功，`error` 表示失败。生图成功时事件包含工作区路径，失败时包含错误原因。当前会话在内存中保留最近 20 个已结束任务的查询信息，查不到时返回 `not_found`。DSH 子会话由 `dsh_status` 查询，定时任务由 `task({"action":"list"})` 查询。
 
 ## 数据与调度
 
@@ -58,7 +58,8 @@ npm ci --prefix dsh-circle-bot
 同一来源按到达顺序调度。空闲时立即处理首条消息。每轮将队首连续的用户消息按原顺序作为多条独立输入，一次提交给模型，以最后一条消息关联 QQ 回复和执行轨迹。命令、后台完成事件和定时唤醒分别执行，前后的用户消息分批提交。
 
 - `/stop` 停止当前工作并保留上下文。`/new` 清空模型上下文。长期记忆独立存储。
-- [记忆工具](server/mcps/memory/tools.ts) `memory_*` 管理本会话的偏好。[定时任务工具](server/mcps/tasks/tools.ts) `task_*` 设置模型唤醒。`qq_schedule_send` 到点直接投递预先指定的内容。通过 `qq_schedule_list` 查询待发送消息，使用 `qq_schedule_update` 修改时间、内容或重复规则，使用 `qq_schedule_cancel` 取消。
+- [记忆工具](server/mcps/memory/tools.ts) `memory` 通过 `action` 选择 `list/add/update/delete`。[定时任务工具](server/mcps/tasks/tools.ts) `task` 通过 `create/list/update/delete` 管理模型唤醒。`qq_schedule` 到点直接投递预先指定的内容，支持 `create/list/update/cancel`。
+- `workspace` 通过 `action` 选择 `list/read/read_image/write`。各工具只开放会话已授权的操作。自定义提示词或 Skill 若指定了旧工具名，需同步改成新调用方式。
 - 两类计划都支持 `repeat`，可选 `once`、`hourly`、`daily`、`weekly`、`monthly`。创建时默认仅一次，更新时省略该字段会沿用现有规则。将 `repeat` 改为 `once` 可在下次触发后结束计划。
 
 ## 验证

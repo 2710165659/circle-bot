@@ -14,5 +14,5 @@ export async function workspacePrompt(ready: Promise<DshWorkspace | undefined>, 
   }
   const catalog = await library.mountWorkspace(selected.skills, workspace.path)
   if (!catalog.length) return ''
-  return `Available workspace skills: ${JSON.stringify(catalog)}\nDelegate skill tasks to DSH with dsh_send. Include the skill name and its exact SKILL.md path in the prompt. Omit sessionId for independent tasks. Pass a previous sessionId only for an explicit follow-up. Supporting resources are relative to SKILL.md.`
+  return `Delegate skills via dsh_send with name and exact SKILL.md path. Resources are relative to SKILL.md.\n${JSON.stringify(catalog)}`
 }

@@ -5,8 +5,10 @@ import { ConversationPermission } from '../server/mcps/qqbot-mcp-bridge/Conversa
 import type { QQApi } from '../server/qqbot-sdk/QQApi.js'
 import type { MessageStore } from '../server/mcps/qqbot-mcp-bridge/MessageStore.js'
 import type { WorkspaceIntegration } from '../server/mcps/workspace/WorkspaceIntegration.js'
+import { MCPConfig } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
+import { MCPRuntime } from '../server/mcps/qqbot-mcp-bridge/MCPRuntime.js'
 
-test('QQ sends a workspace text attachment as file bytes with its original filename', async () => {
+test('QQ sends a workspace file with the original filename and only grants the selected delivery type', async t => {
   const calls: { path: string; body: any }[] = []
   const api = { request: async (path: string, body: unknown) => {
     calls.push({ path, body })
@@ -23,7 +25,18 @@ test('QQ sends a workspace text attachment as file bytes with its original filen
     return `data:application/octet-stream;name=dsh_workspace_test.md;base64,${data}`
   } } as unknown as WorkspaceIntegration
   const bridge = new QQBridge(permission, store, { id: 'bot', name: 'Bot' }, () => {}, undefined, false, workspace)
-  await bridge.call('qq_send_file', { source: 'dsh_workspace_test.md' }, signal)
+  const runtime = new MCPRuntime(new MCPConfig().entries, bridge, key => key === 'mcp:qq/qq_send_file')
+  t.after(() => runtime.close())
+  const tools = await runtime.tools(signal)
+  assert.deepEqual(tools.map(tool => tool.name), ['qq_send'])
+  const [send] = tools
+  assert.deepEqual(send.parameters.properties.type.enum, ['file'])
+  assert.equal('text' in send.parameters.properties, false)
+  await assert.rejects(send.execute('a', { type: 'text', text: 'forbidden' }, signal), /disabled/)
+  await assert.rejects(send.execute('b', { type: 'image', source: 'image.png' }, signal), /disabled/)
+  await assert.rejects(send.execute('c', { type: 'file', source: 'a', reference: 'bad' }, signal), /Invalid tool arguments/)
+  assert.equal(calls.length, 0)
+  await send.execute('d', { type: 'file', source: 'dsh_workspace_test.md' }, signal)
   assert.equal(calls[0].body.file_data, data)
   assert.equal(calls[0].body.file_name, 'dsh_workspace_test.md')
   assert.equal(calls[1].body.media.file_info, 'uploaded')
