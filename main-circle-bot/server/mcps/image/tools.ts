@@ -5,11 +5,14 @@ import { mimeType } from '../../qqbot-sdk/downloadImage.js'
 import type { ConversationScope } from '../qqbot-mcp-bridge/MessageStore.js'
 import type { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 import { createImageRequest } from './request.js'
+import { editBody, imageSource, readReferences, workspacePath, type ImageReferences, type ReadReference } from './references.js'
 
 const maxBytes = 16 * 1024 * 1024
 const imageSize = z.string().trim().regex(/^(?:auto|[1-9]\d{1,4}x[1-9]\d{1,4})$/)
 const generateSchema = z.strictObject({
   prompt: z.string().trim().min(1).max(32000),
+  images: z.array(imageSource).min(1).max(16).optional().describe('Ordered references: QQ {ref,index?,quoted?}, workspace path or HTTPS URL.'),
+  mask: imageSource.optional().describe('PNG matching the first image. Transparent areas are edited.'),
   path: z.string().trim().min(1).max(512).optional().describe('Relative path. Defaults to a unique name.'),
   size: imageSize.optional().describe('WIDTHxHEIGHT or auto.'),
   quality: z.enum(['auto', 'low', 'medium', 'high', 'standard', 'hd']).optional().describe('GPT Image uses auto/low/medium/high, DALL-E standard/hd.'),
@@ -18,6 +21,7 @@ const generateSchema = z.strictObject({
   output_compression: z.int().min(0).max(100).optional().describe('JPEG or WebP only.'),
   style: z.enum(['vivid', 'natural']).optional().describe('DALL-E 3 only.'),
 }).superRefine((args, ctx) => {
+  if (args.mask && !args.images) ctx.addIssue({ code: 'custom', path: ['mask'], message: '使用蒙版时请提供原图。' })
   if (args.output_compression !== undefined && args.output_format !== 'jpeg' && args.output_format !== 'webp') {
     ctx.addIssue({ code: 'custom', path: ['output_compression'], message: 'output_compression 需要指定 jpeg 或 webp 格式。' })
   }
@@ -28,7 +32,7 @@ const generateSchema = z.strictObject({
 
 export const imageTools = [{
   name: 'image_generate',
-  description: 'Generate one workspace image. Override defaults only as needed.',
+  description: 'Generate or edit one workspace image. Pass images for edits or visual references.',
   schema: generateSchema,
 }]
 
@@ -51,18 +55,19 @@ export function parseImageSettings(input: unknown, current?: ImageDraft): ImageD
   return { ...result.data, baseUrl, apiKey }
 }
 
-type ImageOptions = Omit<z.infer<typeof generateSchema>, 'prompt' | 'path'>
+type ImageOptions = Omit<z.infer<typeof generateSchema>, 'prompt' | 'path' | 'images' | 'mask'>
 
-export async function generateImage(settings: ImageDraft, prompt: string, signal: AbortSignal, options: ImageOptions = {}) {
+export async function generateImage(settings: ImageDraft, prompt: string, signal: AbortSignal, options: ImageOptions = {}, references?: ImageReferences) {
   const { baseUrl, apiKey, model } = settings
   const { size = settings.size, quality = settings.quality, ...parameters } = options
-  const endpoint = baseUrl.endsWith('/images/generations') ? baseUrl : `${baseUrl}/images/generations`
+  const root = baseUrl.replace(/\/images\/(generations|edits)$/, '')
+  const endpoint = `${root}/images/${references ? 'edits' : 'generations'}`
+  const fields = { model, prompt, n: 1, size: size || undefined, quality: quality || undefined, ...parameters }
+  const payload = references ? editBody(fields, references) : JSON.stringify(fields)
+  const headers = new Headers({ Authorization: `Bearer ${apiKey}`, 'Idempotency-Key': randomUUID() })
+  if (typeof payload === 'string') headers.set('Content-Type', 'application/json')
   const request = createImageRequest(apiKey, signal)
-  const body = await request(endpoint, 23 * 1024 * 1024, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
-    body: JSON.stringify({ model, prompt, n: 1, size: size || undefined, quality: quality || undefined, ...parameters }),
-  })
+  const body = await request(endpoint, 23 * 1024 * 1024, { method: 'POST', headers, body: payload })
   let item
   try { item = JSON.parse(body.toString('utf8'))?.data?.[0] }
   catch { throw new Error('生图服务返回的 JSON 格式错误。') }
@@ -81,13 +86,11 @@ export async function generateImage(settings: ImageDraft, prompt: string, signal
   return { data, type }
 }
 
-export async function generateWorkspaceImage(workspace: WorkspaceIntegration, scope: ConversationScope, settings: ImageDraft, input: unknown, signal: AbortSignal) {
-  const { prompt, path, ...options } = generateSchema.parse(input)
-  const name = path?.replaceAll('\\', '/') ?? `image-${randomUUID()}`
-  if (name.startsWith('/') || name.split('/').some(part => !part || part === '.' || part === '..' || /[:\0]/.test(part))) {
-    throw new Error('请使用当前会话工作区内的相对文件路径。')
-  }
-  const { data, type } = await generateImage(settings, prompt, signal, options)
+export async function generateWorkspaceImage(workspace: WorkspaceIntegration, scope: ConversationScope, settings: ImageDraft, input: unknown, signal: AbortSignal, read: ReadReference) {
+  const { prompt, path, images, mask, ...options } = generateSchema.parse(input)
+  const name = path ? workspacePath(path) : `image-${randomUUID()}`
+  const references = images && await readReferences(images, mask, read, signal)
+  const { data, type } = await generateImage(settings, prompt, signal, options, references)
   signal.throwIfAborted()
   const extension = type === 'image/jpeg' ? 'jpg' : type.slice(6)
   const suffix = name.split('.').at(-1)?.toLowerCase()

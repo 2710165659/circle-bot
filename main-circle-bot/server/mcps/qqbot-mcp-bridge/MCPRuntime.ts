@@ -75,7 +75,15 @@ export class MCPRuntime {
         const defaults = JSON.stringify({ model: settings.model, size: settings.size || undefined, quality: settings.quality || undefined })
         return {
           definitions: imageTools.map(tool => ({ ...tool, description: `${tool.description} Configured defaults: ${defaults}.` })),
-          call: (_name: string, args: unknown, signal: AbortSignal) => generateWorkspaceImage(workspace, scope, settings, args, signal),
+          call: (_name: string, args: unknown, signal: AbortSignal) => generateWorkspaceImage(workspace, scope, settings, args, signal, source => {
+            this.bridge.permission.check()
+            if (typeof source === 'string') {
+              if (!this.allowed(mcpToolKey('workspace', 'workspace_read_image'))) throw new Error('Workspace image access is disabled.')
+              return workspace.readImage(scope, source, signal)
+            }
+            if (!this.allowed(mcpToolKey('qq', historyImageToolName))) throw new Error('QQ image access is disabled.')
+            return this.bridge.viewHistoryImage(source, signal)
+          }),
         }
       }
       case 'memory': return {

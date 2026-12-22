@@ -7,7 +7,10 @@ import timers from 'node:timers/promises'
 import { generateImage } from '../server/mcps/image/tools.js'
 import { MCPConfig } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { MCPRuntime } from '../server/mcps/qqbot-mcp-bridge/MCPRuntime.js'
-import type { QQBridge } from '../server/mcps/qqbot-mcp-bridge/QQBridge.js'
+import { QQBridge } from '../server/mcps/qqbot-mcp-bridge/QQBridge.js'
+import { ConversationPermission } from '../server/mcps/qqbot-mcp-bridge/ConversationPermission.js'
+import type { QQApi } from '../server/qqbot-sdk/QQApi.js'
+import type { MessageStore } from '../server/mcps/qqbot-mcp-bridge/MessageStore.js'
 
 const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const imageSettings = { baseUrl: 'https://image.test/v1', model: 'example', size: '', quality: '', apiKey: 'test-key' }
@@ -97,6 +100,79 @@ test('图片工具仅使用服务端会话，支持自动命名、相对路径�
   await assert.rejects(generate({ output_format: 'png', output_compression: 45 }))
   const defaults = { prompt: 'cat', model: settings.model, size: '1024x1024', quality: 'high', n: 1 }
   assert.deepEqual(requests, [defaults, { ...defaults, ...overrides }, { ...defaults, ...legacyOptions }, defaults])
+})
+
+test('参考图按顺序上传 QQ 引用和工作区文件，混合外链走 JSON，禁止越权和无原图的蒙版', async t => {
+  const scope = { appId: '123', kind: 'group' as const, target: '456' }
+  const ref = 'm_12345678-1234-1234-1234-123456789012'
+  const signal = new AbortController().signal
+  const permission = new ConversationPermission(scope, {} as QQApi, 'message', ref, 'user', signal, () => true)
+  const store = {
+    find(source: unknown, id: string) {
+      assert.deepEqual(source, scope)
+      assert.equal(id, ref)
+      return { images: [{ url: 'https://qpic.cn/source.png' }], raw: {} }
+    },
+    quote: () => ({ attachments: [{ image: true }, { image: true, url: 'https://qpic.cn/quote.png' }] }),
+  } as unknown as MessageStore
+  const bridge = new QQBridge(permission, store, { id: 'bot', name: 'Bot' }, () => {})
+  const allowed = new Set(['mcp:image/image_generate'])
+  const settings = { ...imageSettings, baseUrl: 'https://image.test/v1/images/generations', quality: 'high' }
+  const runtime = new MCPRuntime(new MCPConfig().entries, bridge, key => allowed.has(key), false, undefined, undefined, settings)
+  t.after(() => runtime.close())
+  const [tool] = await runtime.tools(signal)
+  const generate = (images?: unknown[], mask?: string) => tool.execute('edit', { prompt: 'edit', images, mask, output_format: 'webp', output_compression: 0 }, signal)
+  const bodies: BodyInit[] = []
+  const downloads: string[] = []
+  const jpeg = Buffer.from([255, 216, 255, 0])
+  t.mock.method(globalThis, 'fetch', async (url: URL | string, options: RequestInit) => {
+    const target = new URL(url)
+    if (target.hostname === 'qpic.cn') {
+      assert.equal(options.headers, undefined)
+      downloads.push(target.pathname)
+      return new Response(Buffer.from(data, 'base64'))
+    }
+    if (target.hostname === 'image.test') {
+      assert.equal(target.pathname, '/v1/images/edits')
+      assert.equal(new Headers(options.headers).get('authorization'), 'Bearer test-key')
+      bodies.push(options.body!)
+      return Response.json({ data: [{ b64_json: data }] })
+    }
+    const body = JSON.parse(String(options.body))
+    assert.deepEqual(body.source, scope)
+    if (target.pathname === '/circle-api/workspace/read') return Response.json({ data: body.path === 'mask.png' ? data : jpeg.toString('base64') })
+    assert.equal(target.pathname, '/circle-api/workspace/write')
+    return Response.json({ path: body.path })
+  })
+  await assert.rejects(generate([{ ref }]), /QQ image access is disabled/)
+  await assert.rejects(generate(['file.png']), /Workspace image access is disabled/)
+  allowed.add('mcp:qq/qq_view_image')
+  allowed.add('mcp:workspace/workspace_read_image')
+  await assert.rejects(generate(undefined, 'mask.png'), /蒙版/)
+  await assert.rejects(generate([]))
+  await assert.rejects(generate(Array(17).fill('img.png')))
+  await assert.rejects(generate(['../other.png']))
+  await assert.rejects(generate(['http://localhost/file.png']))
+  await assert.rejects(generate(['https://user:secret@example.org/img']))
+  await assert.rejects(generate(['file.jpg'], 'mask.jpg'), /PNG/)
+  const result = await generate([{ ref, index: 2, quoted: true }, 'file.jpg'], 'mask.png')
+  assert.ok(!JSON.stringify(result).includes(data))
+  const form = bodies[0]
+  assert.ok(form instanceof FormData)
+  assert.equal(form.get('quality'), 'high')
+  assert.equal(form.get('output_compression'), '0')
+  const files = form.getAll('image[]') as File[]
+  assert.deepEqual(files.map(file => file.type), ['image/png', 'image/jpeg'])
+  assert.deepEqual(Buffer.from(await files[1].arrayBuffer()), jpeg)
+  assert.equal((form.get('mask') as File).type, 'image/png')
+  await generate(['ref:' + ref])
+  assert.ok(bodies[1] instanceof FormData && bodies[1].get('image') instanceof File)
+  assert.deepEqual(downloads, ['/quote.png', '/source.png'])
+  await generate(['https://cdn.test/reference.png', 'file.jpg'])
+  assert.deepEqual(JSON.parse(String(bodies[2])).images, [
+    { image_url: 'https://cdn.test/reference.png' }, { image_url: 'data:image/jpeg;base64,' + jpeg.toString('base64') },
+  ])
+  assert.equal(bodies.length, 3)
 })
 
 test('生图遇到 502、503 复用原请求，下载重试独立且仅生图携带密钥', async t => {

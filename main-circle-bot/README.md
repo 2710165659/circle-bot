@@ -37,6 +37,22 @@ npm ci --prefix dsh-circle-bot
 }
 ```
 
+传入 `images` 时自动切换到 `/images/edits`，按顺序使用 1 至 16 张参考图。下例使用当前 QQ 消息所引用的第一张图和工作区的风格参考图，`ref` 需替换为实际消息引用。
+
+```json
+{
+  "prompt": "保留第一张图的构图，改用第二张图的水彩风格",
+  "images": [
+    { "ref": "m_12345678-1234-1234-1234-123456789012", "quoted": true, "index": 1 },
+    "art/style.png"
+  ]
+}
+```
+
+- QQ 消息图片需要 `qq_view_image` 权限。省略 `quoted` 读取消息本身，`index` 从 1 开始，默认为 1。工作区图片需要 `workspace` 的 `Read image` 权限。后端会将选中的图片上传给配置的生图服务。
+- QQ 图片和工作区文件使用 multipart 上传。引用公开 HTTPS 图片时整组改用 JSON，由生图服务读取外链，其他图片随请求以数据 URL 提交。第三方服务需支持对应的编辑请求格式。
+- 本地上传支持 PNG、JPEG 和 WebP，QQ 图片每张最多 5 MB，工作区图片每张最多 16 MB，上传总量含蒙版最多 32 MB。可用 `mask` 指定与第一张图等尺寸的 PNG 蒙版，透明区域为编辑范围。蒙版来源与参考图相同。
+
 `size`、`quality` 仅覆盖本次请求，省略时沿用设置页默认值，默认值为空时由服务决定。模型还可按服务支持情况指定 `background`、`output_format`、`output_compression` 和 `style`。透明背景搭配 PNG 或 WebP，压缩率为 0 至 100 的整数，仅用于 JPEG 或 WebP。
 
 生图服务按默认方式返回图片。后端下载 URL 指向的图片或解码 Base64，将文件保存到当前会话工作区。模型只收到相对路径、文件大小、媒体类型和时间。

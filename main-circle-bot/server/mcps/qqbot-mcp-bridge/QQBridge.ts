@@ -77,7 +77,7 @@ export class QQBridge {
     return { ...args, file: `data:${mimeType};name=${encodeURIComponent(filename.split(/[?#]/, 1)[0].split('/').pop() || 'attachment')};base64,${file.data.toString('base64')}` }
   }
 
-  private async viewHistoryImage({ ref, index = 1, quoted }: { ref: string; index?: number; quoted?: boolean }, signal: AbortSignal) {
+  async viewHistoryImage({ ref, index = 1, quoted }: { ref: string; index?: number; quoted?: boolean }, signal: AbortSignal) {
     const { scope } = this.permission
     const message = this.store.find(scope, ref)
     if (message.recalled) throw new Error('Message recalled.')
