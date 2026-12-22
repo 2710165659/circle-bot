@@ -127,7 +127,7 @@ async function action(mode: 'save' | 'test' | 'models' | 'delete', id?: string) 
   </SettingsPage>
   <dialog ref="dialog" class="modal" aria-labelledby="ai-dialog-title" @close="form.apiKey = ''" @cancel="busy && $event.preventDefault()">
     <form class="modal-box max-w-2xl" @submit.prevent="action('save')">
-      <div class="flex items-center justify-between"><h2 id="ai-dialog-title" class="text-lg font-semibold">{{ editing ? '编辑模型' : '添加模型' }}</h2><button type="button" class="btn btn-ghost btn-sm btn-square" aria-label="关闭" :disabled="busy" @click="dialog?.close()">×</button></div>
+      <h2 id="ai-dialog-title" class="text-lg font-semibold">{{ editing ? '编辑模型' : '添加模型' }}</h2>
       <fieldset class="mt-5 grid min-w-0 gap-4 text-sm" :disabled="busy">
         <div class="grid gap-3 sm:grid-cols-2">
           <label class="field-label">供应商名称<input v-model.trim="form.name" class="input w-full" maxlength="100" placeholder="自定义名称" required autofocus></label>
