@@ -7,7 +7,7 @@ import { configId } from '../../utils/configId.js'
 export interface ConfigCatalog {
   entries: BotEntry[]
   models: { id: string; name: string; model: string }[]
-  tools: (Tool & { id: string; serviceId: string; serviceName: string })[]
+  tools: (Tool & { id: string; serviceId: string; serviceName: string; actions?: { id: string; label: string }[] })[]
   contacts: ConversationContact[]
   skills: Skill[]
 }
@@ -18,11 +18,15 @@ export const fieldNames = {
 }
 export type ConfigField = keyof typeof fieldNames
 
+export function permissionKeys(item: { id: string; actions?: { id: string }[] }) {
+  return item.actions?.map(action => action.id) ?? [item.id]
+}
+
 export function newConfig(catalog: ConfigCatalog): BotEntry {
   return {
     id: configId(), name: '', enabled: false, builtin: false, kind: 'custom',
     groups: [], people: [], prompt: '', modelId: catalog.models[0]?.id ?? null,
-    tools: catalog.tools.filter(tool => /^mcp:(qq|memory|tasks)\//.test(tool.id)).map(tool => tool.id),
+    tools: catalog.tools.filter(tool => /^mcp:(qq|memory|tasks)\//.test(tool.id)).flatMap(permissionKeys),
     skills: [], commands: [], trigger: defaultMessageTrigger(),
   }
 }
@@ -34,7 +38,7 @@ export function configFields(entry: BotEntry, catalog: ConfigCatalog) {
     model: model?.name || model?.model || '未选择',
     trigger: trigger ?? '未设置',
     prompt: entry.prompt.trim() || '使用会话默认值',
-    tools: `${catalog.tools.filter(tool => entry.tools.includes(tool.id)).length} 项`,
+    tools: `${catalog.tools.filter(tool => permissionKeys(tool).some(id => entry.tools.includes(id))).length} 项`,
     skills: entry.skills.length ? entry.skills.map(id => catalog.skills.find(skill => skill.id === id)?.name).join('、') : '未启用',
     commands: entry.commands.map(command => `/${command}`).join('  ') || '未启用',
   }

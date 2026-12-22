@@ -7,6 +7,7 @@ import ConversationPicker from '../groups/ConversationPicker.vue'
 import MessageTriggerFields from './MessageTriggerFields.vue'
 import McpGroup from '../McpGroup.vue'
 import type { ConfigCatalog, ConfigField } from './configFields.js'
+import { permissionKeys } from './configFields.js'
 
 const props = defineProps<{ field: ConfigField; catalog: ConfigCatalog; busy: boolean }>()
 const draft = defineModel<BotEntry>({ required: true })
@@ -14,9 +15,18 @@ const query = ref('')
 const commands = { stop: '停止任务并保留上下文', new: '开启新对话', compact: '压缩对话' }
 const selection = computed(() => props.field === 'skills' ? draft.value.skills : draft.value.tools)
 const options = computed(() => props.field === 'skills' ? props.catalog.skills : props.catalog.tools)
+const toolKeywords = new Map(Object.entries({
+  qq_send: '发送 文本 图片 文件', qq_schedule: '定时消息', qq_history: '聊天记录 搜索 引用 附件', qq_view_image: '查看图片',
+  deepseek_search: '网页搜索', deepseek_fetch: '读取网页', deepseek_ocr: '图片识别 文档识别',
+  dsh_new_session: '新建会话', dsh_list_sessions: '会话列表', dsh_send: '委派任务', dsh_send_batch: '批量提交',
+  dsh_status: '执行状态', dsh_history: '历史 进度 工具调用', dsh_interrupt: '中断任务',
+  image_generate: '生图 图片生成', memory: '会话记忆', task: '定时任务 唤醒',
+  workspace: '工作区 文件 目录 读写 图片', workspace_task: '工作区 后台任务 进度',
+}))
 const filtered = computed(() => options.value.filter(item => {
-  const service = 'serviceName' in item ? item.serviceName : ''
-  return `${service} ${item.name} ${item.description ?? ''}`.toLowerCase().includes(query.value.trim().toLowerCase())
+  const service = 'serviceName' in item ? `${item.serviceName} ${toolKeywords.get(item.name) ?? ''}` : ''
+  const actions = 'actions' in item ? item.actions?.map(action => action.label).join(' ') : ''
+  return `${service} ${item.name} ${item.description ?? ''} ${actions ?? ''}`.toLowerCase().includes(query.value.trim().toLowerCase())
 }))
 const groups = computed(() => {
   const byService = new Map<string, ConfigCatalog['tools']>()
@@ -29,11 +39,14 @@ const groups = computed(() => {
   return Array.from(byService, ([id, tools]) => ({ id, name: tools[0].serviceName, tools, count: countSelected(tools) }))
 })
 function countSelected(items: { id: string }[]) {
-  return items.filter(item => selection.value.includes(item.id)).length
+  return items.filter(item => permissionKeys(item).some(id => selection.value.includes(id))).length
+}
+function fullySelected(items: { id: string }[]) {
+  return items.every(item => permissionKeys(item).every(id => selection.value.includes(id)))
 }
 function toggleAll(items: { id: string }[]) {
-  const ids = items.map(item => item.id)
-  const next = countSelected(items) === items.length ? selection.value.filter(id => !ids.includes(id)) : [...new Set([...selection.value, ...ids])]
+  const ids = items.flatMap(permissionKeys)
+  const next = fullySelected(items) ? selection.value.filter(id => !ids.includes(id)) : [...new Set([...selection.value, ...ids])]
   if (props.field === 'skills') draft.value.skills = next
   else draft.value.tools = next
 }
@@ -83,21 +96,28 @@ function toggle(contact: ConversationContact) {
     <div v-if="options.length" class="option-search flex flex-wrap items-center gap-2 text-sm">
       <input v-model="query" class="input input-sm min-w-32 flex-1" type="search" autofocus placeholder="搜索名称或描述" aria-label="搜索名称或描述">
       <span>已选 {{ countSelected(options) }} / {{ options.length }}</span>
-      <button class="btn btn-ghost btn-sm text-primary" type="button" :disabled="!filtered.length" @click="toggleAll(filtered)">{{ countSelected(filtered) === filtered.length && filtered.length ? '取消全选' : '全选' }}</button>
+      <button class="btn btn-ghost btn-sm text-primary" type="button" :disabled="!filtered.length" @click="toggleAll(filtered)">{{ fullySelected(filtered) && filtered.length ? '取消全选' : '全选' }}</button>
     </div>
     <div v-if="groups.length" class="tool-groups">
       <McpGroup v-for="group in groups" :key="group.id" :name="group.name" :count="`${group.count} / ${group.tools.length}`" :searching="!!query.trim()" class="text-sm">
         <template #select>
-          <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :checked="group.count === group.tools.length" :indeterminate="group.count > 0 && group.count < group.tools.length" :aria-label="`全选${group.name}`" @change="toggleAll(group.tools)">
+          <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :checked="fullySelected(group.tools)" :indeterminate="group.count > 0 && !fullySelected(group.tools)" :aria-label="`全选${group.name}`" @change="toggleAll(group.tools)">
         </template>
         <div class="mcp-group-tools">
-          <label v-for="tool in group.tools" :key="tool.id" class="tool-option">
-            <input v-model="draft.tools" type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :value="tool.id">
-            <span class="min-w-0 wrap-anywhere">
-              <code class="text-sm font-semibold">{{ tool.name }}</code>
-              <span class="mt-1 block text-xs leading-5 text-base-content/65">{{ tool.description }}</span>
-            </span>
-          </label>
+          <div v-for="tool in group.tools" :key="tool.id" class="tool-option">
+            <label class="flex items-start gap-2">
+              <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0" :checked="fullySelected([tool])" :indeterminate="!!countSelected([tool]) && !fullySelected([tool])" @change="toggleAll([tool])">
+              <span class="min-w-0 wrap-anywhere">
+                <code class="text-sm font-semibold">{{ tool.name }}</code>
+                <span class="mt-1 block text-xs leading-5 text-base-content/65">{{ tool.description }}</span>
+              </span>
+            </label>
+            <div v-if="tool.actions" class="mt-2 flex flex-wrap gap-x-3 gap-y-2 pl-7">
+              <label v-for="action in tool.actions" :key="action.id" class="flex items-center gap-1.5 text-xs">
+                <input v-model="draft.tools" type="checkbox" class="checkbox checkbox-primary checkbox-xs" :value="action.id" :aria-label="`${tool.name} ${action.label}`">{{ action.label }}
+              </label>
+            </div>
+          </div>
         </div>
       </McpGroup>
     </div>
@@ -124,8 +144,8 @@ function toggle(contact: ConversationContact) {
 <style scoped>
 .tool-groups { display: grid; grid-auto-rows: max-content; min-width: 0; gap: .8rem; max-height: min(53dvh, max(10rem, 85dvh - 16rem)); overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; }
 .tool-groups .mcp-group-tools { gap: .5rem; padding: .5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.tool-option { display: flex; align-items: baseline; gap: .65rem; padding: .6rem; border-radius: var(--radius-field); cursor: pointer; }
-.tool-option input { align-self: flex-start; margin-top: .15rem; }
+.tool-option { min-width: 0; padding: .6rem; border-radius: var(--radius-field); }
+.tool-option label { cursor: pointer; }
 .tool-option:hover { background: var(--color-base-200); }
 .tool-option:has(:checked) { background: #f0f5ff; }
 @container (width < 46rem) { .tool-groups .mcp-group-tools { grid-template-columns: minmax(0, 1fr); } }

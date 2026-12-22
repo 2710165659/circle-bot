@@ -22,7 +22,7 @@ npm ci --prefix dsh-circle-bot
 
 ## 图片生成
 
-在「AI 配置 → MCP → 图片生成」填写 OpenAI 兼容服务的 Base URL、API Key 和模型，可选默认尺寸与质量。测试使用当前表单实际请求一张图片，仅在弹窗预览。保存后在「会话配置 → 可用工具」勾选 `image_generate`。
+在「AI 配置 → MCP → 扩展功能 → 生图设置」填写 OpenAI 兼容服务的 Base URL、API Key 和模型，可选默认尺寸与质量。测试使用当前表单实际请求一张图片，仅在弹窗预览。保存后在「会话配置 → 可用工具」勾选 `image_generate` 和 `qq_send` 的图片权限。
 
 每次调用生成一张图。只传 `prompt` 即可文生图。`path` 可填文件名或相对路径，省略时在当前会话工作区根目录自动命名。用返回的实际路径调用 `qq_send({"type":"image","source":"art/sunset.webp"})` 即可发送。
 
@@ -47,7 +47,7 @@ npm ci --prefix dsh-circle-bot
 
 普通工具启动时已有事件排队，或执行期间收到新事件，工具会转入后台。模型上下文中，工具调用后紧跟一条包含 `running` 和 `taskId` 的工具回执。下一次请求按顺序携带该回执和连续排队的用户消息。
 
-在「会话配置 → 可用工具 → 工作区」勾选 `workspace_task`。模型可用 `workspace_task({})` 查看本会话仍在运行的后台工具，或用 `workspace_task({"taskId":"调用回执中的 ID"})` 查询单项。查询本身立即返回。
+在「会话配置 → 可用工具 → 扩展功能」勾选 `workspace_task`。模型可用 `workspace_task({})` 查看本会话仍在运行的后台工具，或用 `workspace_task({"taskId":"调用回执中的 ID"})` 查询单项。查询本身立即返回。
 
 任务结束后，模型会收到带相同 `taskId` 的系统事件，`completed` 表示成功，`error` 表示失败。生图成功时事件包含工作区路径，失败时包含错误原因。当前会话在内存中保留最近 20 个已结束任务的查询信息，查不到时返回 `not_found`。DSH 子会话由 `dsh_status` 查询，定时任务由 `task({"action":"list"})` 查询。
 

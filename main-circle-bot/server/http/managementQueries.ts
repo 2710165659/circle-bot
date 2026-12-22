@@ -5,6 +5,7 @@ import { contextPage, contextReferences } from '../custom-agent/trajectoryContex
 import { qqTools } from '../mcps/qqbot-mcp-bridge/tools.js'
 import { mcpToolKey } from '../mcps/qqbot-mcp-bridge/MCPConfig.js'
 import { deepSeekTools } from '../mcps/ds-api-mcp/tools.js'
+import { groupTools, serviceGroup } from '../../shared/toolGroups.js'
 import type { ServerResponse } from 'node:http'
 import type { ManagementServices } from './management.js'
 
@@ -42,7 +43,7 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
       tokens: tokenActivity(store.db, status.appId, now),
       resources: {
         models: aiConfig.entries.length,
-        services: mcpConfig.entries.filter(entry => entry.enabled).length,
+        services: new Set(mcpConfig.entries.filter(entry => entry.enabled).map(entry => serviceGroup(entry.id, entry.name).id)).size,
         skills: await skillLibrary.count(),
         enabled: botRuntimeConfig.entries.filter(entry => entry.enabled).length,
         total: botRuntimeConfig.entries.length,
@@ -72,9 +73,13 @@ export async function managementQueries(response: ServerResponse, url: URL, serv
     const deepSeek = mcpConfig.deepSeekSettings()?.apiKey ? deepSeekTools : []
     const tools = mcpConfig.entries.flatMap(entry => {
       if (entry.id === 'image' && !mcpConfig.imageSettings()?.apiKey) return []
-      const catalog = entry.id === 'qq' ? qqTools : entry.id === 'deepseek' ? deepSeek : entry.catalog ?? []
-      return catalog.map(({ name, description }) => ({
-        id: mcpToolKey(entry.id, name), name, description, serviceId: entry.id, serviceName: entry.name,
+      const catalog: readonly { name: string; description?: string }[] = entry.id === 'qq' ? qqTools : entry.id === 'deepseek' ? deepSeek : entry.catalog ?? []
+      const service = serviceGroup(entry.id, entry.name)
+      const groups = groupTools(catalog, entry.transport === 'builtin')
+      return groups.map(({ family, members, name, description }) => ({
+        id: mcpToolKey(entry.id, name), name, description,
+        serviceId: service.id, serviceName: service.name,
+        actions: family && members.map(tool => ({ id: mcpToolKey(entry.id, tool.name), label: tool.description ?? family.actions[tool.name] })),
       }))
     })
     return json(response, 200, {

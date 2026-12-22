@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
 import { defaultImageSettings } from '../../../shared/imageGeneration.js'
+import { groupTools, serviceGroup } from '../../../shared/toolGroups.js'
 import McpGroup from '../components/McpGroup.vue'
 import ImageSettingsDialog from '../components/ImageSettingsDialog.vue'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { errorText } from '../api/request.js'
 import { configId } from '../utils/configId.js'
 import { builtInTools, deepSeekSettings, discoverMcp, imageSettings, mcpSettings, saveDeepSeekSettings, saveMcpSettings } from '../api/settings.js'
@@ -37,11 +38,19 @@ onMounted(async () => {
   } catch (cause) { error.value = errorText(cause) }
 })
 
-function catalog(entry: McpEntry) {
-  if (entry.id === 'qq') return tools.value
-  if (entry.id === 'deepseek') return deepSeekToolDescriptions
-  return entry.catalog ?? []
-}
+const groups = computed(() => {
+  const result = new Map<string, { entry: McpEntry; name: string; tools: Tool[] }>()
+  for (const entry of entries.value ?? []) {
+    const service = serviceGroup(entry.id, entry.name)
+    const group = result.get(service.id) ?? { entry, name: service.name, tools: [] as Tool[] }
+    const catalog: readonly Tool[] = entry.id === 'qq' ? tools.value : entry.id === 'deepseek' ? deepSeekToolDescriptions : entry.catalog ?? []
+    for (const { name, description } of groupTools(catalog, entry.transport === 'builtin')) {
+      group.tools.push({ name, description })
+    }
+    result.set(service.id, group)
+  }
+  return [...result.values()]
+})
 
 function open(entry?: McpEntry, remove = false) {
   draft.value = entry ? { ...entry } : { id: configId(), name: '', url: '', transport: 'stream_http', enabled: true, tools: null }
@@ -108,12 +117,12 @@ async function discover(entry: McpEntry) {
 <template>
   <SettingsPage class="mcp-page pb-20" :error="error" :loading="!entries">
     <div v-if="entries" class="mcp-groups">
-      <McpGroup v-for="entry in entries" :key="entry.id" :name="entry.name" :count="`${catalog(entry).length} 个工具`">
+      <McpGroup v-for="{ entry, name, tools: catalog } in groups" :key="entry.id" :name="name" :count="`${catalog.length} 个工具`">
         <template #actions>
           <template v-if="entry.id === 'deepseek' || entry.id === 'image'">
-            <span v-if="!(entry.id === 'deepseek' ? deepSeek : image).hasApiKey" class="text-xs text-base-content/60">未配置密钥</span>
+            <span v-if="!(entry.id === 'deepseek' ? deepSeek : image).hasApiKey" class="text-xs text-base-content/60">{{ entry.id === 'image' ? '未配置生图密钥' : '未配置密钥' }}</span>
             <span v-else-if="entry.id === 'image'" class="max-w-48 truncate text-xs text-base-content/70">{{ image.model }}</span>
-            <button type="button" class="btn btn-sm" :aria-label="`${entry.name}设置`" @click="entry.id === 'deepseek' ? openDeepSeekSettings() : imageDialog?.open()">设置</button>
+            <button type="button" class="btn btn-sm" :aria-label="`${entry.name}设置`" @click="entry.id === 'deepseek' ? openDeepSeekSettings() : imageDialog?.open()">{{ entry.id === 'image' ? '生图设置' : '设置' }}</button>
           </template>
           <div v-if="entry.transport !== 'builtin'" class="flex flex-wrap gap-2">
             <button class="btn btn-sm" :disabled="busy" @click="discover(entry)">发现工具</button>
@@ -122,8 +131,8 @@ async function discover(entry: McpEntry) {
           </div>
         </template>
         <p v-if="entry.url" class="px-5 pt-4 wrap-anywhere text-sm text-base-content/70">{{ entry.transport }} · {{ entry.url }}</p>
-        <div v-if="catalog(entry).length" class="mcp-group-tools">
-          <div v-for="tool in catalog(entry)" :key="tool.name" class="mcp-tool">
+        <div v-if="catalog.length" class="mcp-group-tools">
+          <div v-for="tool in catalog" :key="tool.name" class="mcp-tool">
             <code class="wrap-anywhere text-sm">{{ tool.name }}</code>
             <span class="wrap-anywhere text-sm text-base-content/75">{{ tool.description ?? '—' }}</span>
           </div>

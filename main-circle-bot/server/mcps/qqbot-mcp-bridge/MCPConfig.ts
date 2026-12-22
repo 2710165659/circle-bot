@@ -37,15 +37,15 @@ function connection(entry: MCPEntry) {
 }
 
 function builtin(): MCPEntry {
-  return { id: 'qq', name: 'QQ 发送', transport: 'builtin', enabled: true, tools: null }
+  return { id: 'qq', name: 'QQ 消息收发', transport: 'builtin', enabled: true, tools: null }
 }
 
 function deepSeek(): MCPEntry {
-  return { id: 'deepseek', name: 'DeepSeek', transport: 'builtin', enabled: true, tools: deepSeekTools.map(tool => tool.name) }
+  return { id: 'deepseek', name: 'DeepSeek 接口工具', transport: 'builtin', enabled: true, tools: deepSeekTools.map(tool => tool.name) }
 }
 
 function dsh(): MCPEntry {
-  return { id: 'dsh', name: 'DSH', transport: 'builtin', enabled: true, tools: null, catalog: [...dshTools] }
+  return { id: 'dsh', name: 'DSH 任务', transport: 'builtin', enabled: true, tools: null, catalog: [...dshTools] }
 }
 
 function workspace(): MCPEntry {
@@ -54,9 +54,9 @@ function workspace(): MCPEntry {
 
 function builtins(): MCPEntry[] {
   return [
-    builtin(), deepSeek(),
+    builtin(), deepSeek(), dsh(),
     { id: 'image', name: '图片生成', transport: 'builtin', enabled: true, tools: null, catalog: imageTools.map(({ name, description }) => ({ name, description })) },
-    dsh(), workspace(),
+    workspace(),
     { id: 'memory', name: '会话记忆', transport: 'builtin', enabled: true, tools: null, catalog: memoryTools.map(({ name, description }) => ({ name, description })) },
     { id: 'tasks', name: '定时任务', transport: 'builtin', enabled: true, tools: null, catalog: taskTools.map(({ name, description }) => ({ name, description })) },
   ]
