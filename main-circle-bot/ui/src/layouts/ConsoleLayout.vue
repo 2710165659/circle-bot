@@ -59,7 +59,8 @@ async function openDsh() {
           </div>
         </div>
       </header>
-      <main id="main-content" ref="main" class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7" :class="page === 'messages' ? 'overflow-hidden' : 'overflow-auto'" tabindex="-1">
+      <main id="main-content" ref="main" class="min-h-0 flex-1 px-4 py-5 sm:px-7 sm:py-7"
+        :class="[page === 'messages' ? 'overflow-hidden' : 'overflow-auto', { '[scrollbar-gutter:stable]': page === 'mcp' }]" tabindex="-1">
         <div class="mx-auto max-w-6xl" :class="{ 'h-full': page === 'messages' }">
           <nav v-if="section.pages.length > 1" class="section-tabs" :aria-label="section.title">
             <a v-for="item in section.pages" :key="item" :href="`#${item}`" :aria-current="item === page ? 'page' : undefined">{{ labels[item] }}</a>
