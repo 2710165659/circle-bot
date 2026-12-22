@@ -43,6 +43,68 @@ test('history paginates without skipping events and advances past filtered event
   assert.equal(historyPage(events, { ...historyArgs, maxCharsPerMessage: 1 }).truncated, true)
 })
 
+test('history snapshots live text and bounded tool statuses without advancing the durable cursor', async () => {
+  const events = []
+  const append = (type, data) => events.push({ seq: events.length, type, data })
+  append('turn/start', { turn: 1 })
+  append('tool/call', { turn: 1, callId: 'old', name: 'old' })
+  append('turn/end', { turn: 1 })
+  append('turn/start', { turn: 2 })
+  append('assistant/message', { turn: 2, message: { content: [{ type: 'text', text: 'done' }] } })
+  for (let i = 0; i < 7; i++) {
+    append('tool/call', { turn: 2, callId: String(i), name: 'tool' + i, arguments: 'hidden' })
+  }
+  for (let i = 5; i >= 0; i--) {
+    append('tool/result', { turn: 2, message: { toolCallId: String(i), isError: i === 4, content: [{ type: 'text', text: 'hidden' }] } })
+  }
+  append('step/start', { turn: 2, step: 3 })
+  const cursor = events.length - 1
+  const activeAttempt = { turn: 2, step: 3, stream: [
+    { type: 'reasoning-chunks', texts: ['hidden'] },
+    { type: 'tool-call-chunks', args: ['hidden'] },
+    { type: 'text-chunks', texts: ['pro', 'gress'] },
+    { type: 'chunk', chunk: { type: 'text-delta', text: '!' } }
+  ] }
+  let closed = false
+  let running = true
+  const { call } = fixture({
+    state: async () => ({ ...state, running, cursor: events.length - 1 }),
+    async *follow(request) {
+      assert.deepEqual(request, { address: { kind: 'session', sessionId: 'session-test' }, assistantStream: true, maxMessages: 1 })
+      try {
+        yield { type: 'snapshot', cursor, assistantStream: { activeAttempt } }
+        assert.fail('should not wait for updates')
+      } finally { closed = true }
+    }
+  }, events)
+  const page = await call('dsh_history', { role: 'assistant', maxCharsPerMessage: 8 })
+  assert.equal(closed, true)
+  assert.equal(page.running, true)
+  assert.equal(page.nextSeq, cursor)
+  assert.deepEqual(page.messages.map(item => item.text), ['done'])
+  assert.deepEqual(page.progress.partial, { text: 'progress', truncated: true })
+  assert.equal(page.progress.turn, 2)
+  assert.equal(page.progress.step, 3)
+  assert.deepEqual(page.progress.tools, {
+    total: 7, running: 1, failed: 1, recent: [
+      { name: 'tool2', status: 'completed' }, { name: 'tool3', status: 'completed' },
+      { name: 'tool4', status: 'failed' }, { name: 'tool5', status: 'completed' }, { name: 'tool6', status: 'running' }
+    ]
+  })
+  assert.ok(!JSON.stringify(page).includes('hidden'))
+  assert.deepEqual((await call('dsh_history', { role: 'user' })).progress, { turn: 2, step: 3 })
+  append('assistant/message', { turn: 2, step: 3, message: { content: [{ type: 'text', text: 'progress!' }] } })
+  const next = await call('dsh_history', { sinceSeq: cursor })
+  assert.deepEqual(next.messages.map(item => item.text), ['progress!'])
+  assert.equal(next.progress.partial, undefined)
+  append('turn/end', { turn: 2 })
+  running = false
+  const end = await call('dsh_history', { sinceSeq: next.nextSeq })
+  assert.equal(end.running, false)
+  assert.equal(end.progress, undefined)
+  assert.deepEqual(end.messages, [])
+})
+
 test('validation rejects malformed calls before accessing DSH', async () => {
   for (const [name, args] of [['dsh_status', { waitMs: 1.5 }], ['dsh_history', { ...historyArgs, sinceSeq: -2 }], ['dsh_send', { prompt: ' ', mode: 'queue', idempotencyKey: 'k' }], ['dsh_status', { extra: true }], ['toString', {}]]) assert.throws(() => parseToolArguments(name, args))
   const { call, calls } = fixture()

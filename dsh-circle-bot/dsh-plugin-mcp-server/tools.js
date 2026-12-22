@@ -35,7 +35,7 @@ const definitions = {
     readOnly: true
   },
   dsh_history: {
-    description: 'Retrieve replies and messages incrementally from the durable session log, not the current model context. Start sinceSeq at -1, then use nextSeq; continue immediately while hasMore is true. Truncation discards the tail of individual messages.',
+    description: 'Read session history. For progress use role=assistant for replies, provisional streaming text and recent tool statuses. includeToolCalls adds full tool details. sinceSeq defaults to -1; resume messages from nextSeq while hasMore. Do not poll for completion.',
     schema: z.strictObject({ source: source.optional(), sessionId, sinceSeq: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(-1), role: z.enum(['user', 'assistant', 'tool', 'all']).default('all'), includeToolCalls: z.boolean().default(false), maxCharsPerMessage: z.number().int().min(1).max(100000).default(20000) }),
     readOnly: true
   },

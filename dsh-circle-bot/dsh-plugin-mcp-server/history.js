@@ -1,9 +1,11 @@
+import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm/assistant-stream'
+
 export function currentTurn(events) {
-  const start = [...events].reverse().find(event => event.type === 'turn/start')
+  const start = events.findLast(event => event.type === 'turn/start')
   if (!start) return null
   const ended = events.some(event => event.type === 'turn/end' && event.data?.turn === start.data?.turn && event.seq > start.seq)
   if (ended) return null
-  const step = [...events].reverse().find(event => event.type === 'step/start' && event.data?.turn === start.data?.turn)
+  const step = events.findLast(event => event.type === 'step/start' && event.data?.turn === start.data?.turn)
   return { turn: start.data?.turn ?? null, step: step?.data?.step ?? null }
 }
 
@@ -48,6 +50,37 @@ function truncateText(text, maxChars) {
   return { text: text.slice(0, maxChars), truncated: true }
 }
 
+function toolSummary(events, turn) {
+  const calls = new Map()
+  for (const { type, data } of events) {
+    if (data?.turn !== turn) continue
+    if (type === 'tool/call') calls.set(data.callId, { name: data.name, status: 'running' })
+    if (type === 'tool/result') {
+      const call = calls.get(data.message.toolCallId)
+      if (call) call.status = data.message.isError ? 'failed' : 'completed'
+    }
+  }
+  const tools = [...calls.values()]
+  return {
+    total: tools.length,
+    running: tools.filter(tool => tool.status === 'running').length,
+    failed: tools.filter(tool => tool.status === 'failed').length,
+    recent: tools.slice(-5)
+  }
+}
+
+export function liveProgress(events, args, attempt) {
+  const current = currentTurn(events)
+  if (!current) return
+  const progress = { ...current }
+  if (args.role !== 'user') progress.tools = toolSummary(events, current.turn)
+  if (attempt && attempt.turn === current.turn && attempt.step === current.step) {
+    const text = joinAssistantStreamText(attempt.stream)
+    if (text.trim()) progress.partial = truncateText(text, args.maxCharsPerMessage)
+  }
+  return progress
+}
+
 export function historyPage(events, args) {
   const messages = []
   let nextSeq = args.sinceSeq
@@ -59,8 +92,9 @@ export function historyPage(events, args) {
     const role = messageRole(event)
     const selected = role && (args.role === 'all' || role === args.role) && (args.includeToolCalls || role !== 'tool')
     if (selected) {
-      const limited = truncateText(eventText(event, args.includeToolCalls), args.maxCharsPerMessage)
-      if (limited.text) {
+      const text = eventText(event, args.includeToolCalls)
+      if (text.trim()) {
+        const limited = truncateText(text, args.maxCharsPerMessage)
         if (messages.length >= 100 || characters + limited.text.length > 200000) {
           hasMore = true
           break

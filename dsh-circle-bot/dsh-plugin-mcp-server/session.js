@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { currentTurn, lastTurn, historyPage } from './history.js'
+import { currentTurn, lastTurn, historyPage, liveProgress } from './history.js'
 import { parseToolArguments } from './tools.js'
 
 function stableRequestId(key, operation, index = null) {
@@ -66,7 +66,20 @@ function sessionTools(controller, query, sessionId, models) {
       const events = (await readLog()).filter(event => event.seq <= state.cursor)
       return { running: state.running, turn: currentTurn(events), lastEventSeq: state.cursor, inbox: state.queue?.length ?? 0, lastTurn: lastTurn(events), pendingApprovals: state.pendingInput.filter(item => item === 'approval') }
     }
-    if (name === 'dsh_history') return historyPage(await readLog(), args)
+    if (name === 'dsh_history') {
+      const state = await readState(signal)
+      let attempt
+      if (state.running && ['all', 'assistant'].includes(args.role)) {
+        const address = { kind: 'session', sessionId: id() }
+        for await (const snapshot of controller.follow({ address, assistantStream: true, maxMessages: 1 }, signal)) {
+          if (snapshot.cursor === state.cursor) attempt = snapshot.assistantStream?.activeAttempt
+          break
+        }
+      }
+      const events = (await readLog()).filter(event => event.seq <= state.cursor)
+      const progress = state.running ? liveProgress(events, args, attempt) : undefined
+      return { ...historyPage(events, args), running: state.running, progress }
+    }
   }
 }
 

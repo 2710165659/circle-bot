@@ -18,7 +18,9 @@
 | --- | --- |
 | `dsh_list_sessions` | 使用 `nextCursor` 翻页查看当前工作区会话 |
 | `dsh_status` | 查看状态，可传 `waitMs` 等待空闲 |
-| `dsh_history` | 按顺序读取消息，可选择角色、起始序号和工具调用 |
+| `dsh_history` | 按顺序读取消息。查询进度时用 `role: "assistant"` 获取回复、正在生成的正文和工具概况 |
 | `dsh_interrupt` | 中断当前轮及本会话的后台任务，可同时清空待处理请求 |
 
-任务完成后，主服务将结果作为系统事件放回原会话。交付文件时让子 Agent 返回相对路径，再由工作区工具核对并通过 QQ 发送。
+运行中，`progress` 给出当前轮次、步骤、工具调用总数、进行中与失败次数以及最近 5 次调用状态。`progress.partial` 是可能变化的临时正文，不推进 `nextSeq`。用 `sinceSeq` 接续上一页的 `nextSeq` 读取已写入的消息。需要工具参数和结果时使用 `role: "all"` 或 `"tool"` 并开启 `includeToolCalls`。
+
+任务完成后，主服务将结果作为系统事件放回原会话，无需轮询。交付文件时让子 Agent 返回相对路径，再由工作区工具核对并通过 QQ 发送。
