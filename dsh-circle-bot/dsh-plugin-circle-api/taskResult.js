@@ -26,5 +26,6 @@ export function taskResult(events, sessionId, requestId) {
   const messages = events
     .filter(event => event.type === 'assistant/message' && event.seq > message.seq && event.data.turn === turnId && (!end || event.seq < end.seq))
     .map(event => ({ seq: event.seq, text: event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('') }))
+    .filter(message => message.text.trim())
   return { sessionId, requestId, turnId, status: end ? end.data.reason.kind : 'running', completed: !!end, reason: end?.data.reason ?? null, messages }
 }

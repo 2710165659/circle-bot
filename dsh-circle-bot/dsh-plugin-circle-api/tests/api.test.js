@@ -94,15 +94,17 @@ test('task completion returns only replies from the accepted request turn', asyn
   const events = [
     { seq: 0, type: 'turn/start', data: { turn: 1 } },
     { seq: 1, type: 'user/message', data: { source: { rpcId: 'request' } } },
-    { seq: 2, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'result' }] } } },
-    { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
-    { seq: 4, type: 'turn/start', data: { turn: 2 } },
-    { seq: 5, type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: 'other' }] } } }
+    { seq: 2, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'reasoning', text: 'private' }, { type: 'tool-call', name: 'bash' }] } } },
+    { seq: 3, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: ' \n' }] } } },
+    { seq: 4, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'result' }] } } },
+    { seq: 5, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 6, type: 'turn/start', data: { turn: 2 } },
+    { seq: 7, type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: 'other' }] } } }
   ]
   const service = new CircleSessions({ sessionController: { state: async () => ({ queue: [] }) }, sessionQuery: { readSession: async () => ({ events }) } }, tmpdir())
   const task = await service.task({ sessionId: 's', requestId: 'request' })
   assert.equal(task.completed, true)
-  assert.deepEqual(task.messages, [{ seq: 2, text: 'result' }])
+  assert.deepEqual(task.messages, [{ seq: 4, text: 'result' }])
 })
 
 test('inbox claims remain pending until the matching turn and only explicit removals cancel', async () => {
