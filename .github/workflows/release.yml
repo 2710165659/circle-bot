@@ -60,10 +60,11 @@ jobs:
         run: |
           mkdir release
           for image in circlebot circlebot-dsh; do
-            docker tag "$image:local" "$image:$GITHUB_SHA"
-            docker save "$image:$GITHUB_SHA" | gzip -1 > "release/$image.tar.gz"
+            image_ref="$image:$GITHUB_REF_NAME"
+            docker tag "$image:local" "$image_ref"
+            docker save "$image_ref" | gzip -1 > "release/$image.tar.gz"
           done
-          sed -e '/^    build:/d' -e "s/:local$/:$GITHUB_SHA/" compose.yaml > release/compose.yaml
+          sed -e '/^    build:/d' -e "s/:local$/:$GITHUB_REF_NAME/" compose.yaml > release/compose.yaml
           docker compose -f release/compose.yaml config --quiet
 
       - name: Publish GitHub Release
