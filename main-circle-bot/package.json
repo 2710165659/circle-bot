@@ -30,6 +30,7 @@
     "@tencent-connect/qqbot-connector": "^1.2.0",
     "fflate": "^0.8.4",
     "qrcode.vue": "^3.11.1",
+    "sharp": "^0.35.6",
     "vue": "^3.5.46",
     "ws": "^8.23.1",
     "yaml": "^2.9.1",

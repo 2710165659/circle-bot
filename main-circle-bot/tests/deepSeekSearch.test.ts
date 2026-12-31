@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import sharp from 'sharp'
 import { validateToolArguments, type JsonObject } from '@earendil-works/pi-ai'
 import { ConversationPermission } from '../server/mcps/qqbot-mcp-bridge/ConversationPermission.js'
 import { MCPConfig } from '../server/mcps/qqbot-mcp-bridge/MCPConfig.js'
@@ -132,6 +133,44 @@ test('图搜图按会话读图权限解析 QQ 引用和工作区路径，只上�
   ])
 })
 
+test('文搜图和图搜图逐张返回感知哈希，缩略图失败时尝试原图，损坏的图片保留引用', async t => {
+  const { search } = await searchTool(t)
+  const pixels = Buffer.from(Array.from({ length: 32 * 32 }, (_, i) => (i * 29 + Math.floor(i / 32) * 13) % 256))
+  const source = sharp(pixels, { raw: { width: 32, height: 32, channels: 1 } })
+  const png = await source.clone().png().toBuffer()
+  const webp = await source.clone().webp({ lossless: true }).toBuffer()
+  const rotated = await source.clone().rotate(90).jpeg().toBuffer()
+  const files = new Map([[thumbnail, png], [original, webp], [original + '2', rotated]])
+  const requests: string[] = []
+  t.mock.method(globalThis, 'fetch', async (endpoint: string | URL, options: RequestInit) => {
+    if (options.method === 'POST') return Response.json({ results: [
+      { image: { thumbnail_url: thumbnail, url: original + 'unused' } },
+      { image: { thumbnail_url: thumbnail + 'missing', url: original } },
+      { image: { url: original + '2' } },
+      { image: { thumbnail_url: thumbnail + 'bad', phash: 'invalid' } },
+    ] })
+    requests.push(String(endpoint))
+    const data = files.get(String(endpoint))
+    if (data) return new Response(new Uint8Array(data))
+    if (String(endpoint).endsWith('missing')) return new Response(null, { status: 410 })
+    return new Response(Buffer.from(base64, 'base64'))
+  })
+  const text = await search({ type: 'text_to_image', query: '猫' })
+  const reverse = await search({ type: 'image_to_image', image: { url } })
+  for (const { results } of [text, reverse]) {
+    const [first, second, third, broken] = results
+    assert.match(first.image.phash, /^[0-9a-f]{16}$/)
+    assert.equal(second.image.phash, first.image.phash)
+    assert.notEqual(second.image.ref, first.image.ref)
+    assert.match(third.image.phash, /^[0-9a-f]{16}$/)
+    assert.notEqual(third.image.phash, first.image.phash)
+    assert.equal(broken.image.phash, undefined)
+    assert.match(broken.image.ref, /^r_/)
+  }
+  assert.equal(text.results[0].image.phash, reverse.results[0].image.phash)
+  assert.ok(!requests.includes(original + 'unused'))
+})
+
 test('搜索图片按需查看，跨模型轮次使用同一引用，按实际尺寸返回图片块', async t => {
   const { search, allowed, tools, signal } = await searchTool(t)
   const requests: string[] = []
@@ -151,7 +190,8 @@ test('搜索图片按需查看，跨模型轮次使用同一引用，按实际�
   assert.equal(results[0].url, match.url)
   assert.equal(results[0].image.image_alt, '猫')
   assert.equal(results[0].image.originurl, undefined)
-  assert.equal(requests.length, 0)
+  assert.deepEqual(requests, [thumbnail, original])
+  requests.length = 0
   assert.deepEqual((await tools(true)).map(tool => tool.name), ['deepseek_search'])
   allowed.add('mcp:deepseek/deepseek_view_image')
   assert.deepEqual((await tools(false)).map(tool => tool.name), ['deepseek_search'])
@@ -202,6 +242,7 @@ test('查看和发送图片共用当前会话的临时链接，QQ 发送出错�
     return new Response(Buffer.from(base64, 'base64'))
   })
   const { results } = await search({ type: 'image_to_image', image: { url } })
+  downloads.length = 0
   const source = results[0].image.ref
   allowed.add('mcp:qq/qq_send_image')
   allowed.add('mcp:deepseek/deepseek_view_image')
@@ -254,7 +295,7 @@ test('搜索看图拒绝任意地址、过期引用、不支持的内容和超�
   const input = { ref: results.at(-1).image.ref }
   await assert.rejects(view.execute('url', { ref: original }, signal))
   await assert.rejects(view.execute('unsafe', { ...input, url }, signal))
-  assert.equal(request.mock.callCount(), 1)
+  assert.equal(request.mock.callCount(), 2)
   await assert.rejects(view.execute('html', input, signal), /Cannot read/)
   response = new Response(Buffer.from(base64, 'base64'), { headers: { 'content-length': '5242881' } })
   await assert.rejects(view.execute('large', input, signal), /Cannot read/)
@@ -262,5 +303,5 @@ test('搜索看图拒绝任意地址、过期引用、不支持的内容和超�
   await assert.rejects(view.execute('expired', input, signal), /expired/)
   await search({ type: 'text_to_image', query: '猫' })
   await assert.rejects(view.execute('removed', input, signal), /not found in this conversation/)
-  assert.equal(request.mock.callCount(), 4)
+  assert.equal(request.mock.callCount(), 6)
 })

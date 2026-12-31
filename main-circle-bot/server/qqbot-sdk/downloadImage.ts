@@ -18,6 +18,11 @@ export function imageDownloadUrl(source: string, exactHost?: string) {
 }
 
 export async function downloadImage(source: string, signal: AbortSignal, exactHost?: string) {
+  const image = await downloadImageBytes(source, signal, exactHost)
+  if (image) return { type: 'image' as const, data: image.data.toString('base64'), mimeType: image.mimeType }
+}
+
+export async function downloadImageBytes(source: string, signal: AbortSignal, exactHost?: string) {
   const url = imageDownloadUrl(source, exactHost)
   if (!url) return
   try {
@@ -36,7 +41,7 @@ export async function downloadImage(source: string, signal: AbortSignal, exactHo
     }
     const data = Buffer.concat(chunks, size)
     const detected = mimeType(data)
-    if (detected) return { type: 'image' as const, data: data.toString('base64'), mimeType: detected }
+    if (detected) return { data, mimeType: detected }
   } catch {
     signal.throwIfAborted()
   }

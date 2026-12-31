@@ -144,7 +144,8 @@ export class MCPRuntime {
             const result = await callDeepSeek(tool.name, input, this.deepSeekConfig!, callSignal, this.imageReader(callSignal))
             permission.check()
             if (tool.name === 'deepseek_search' && (input.type === 'text_to_image' || input.type === 'image_to_image')) {
-              prepareSearchImages(store, permission.scope, result)
+              await prepareSearchImages(store, permission.scope, result, callSignal)
+              permission.check()
             }
             return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }], details: undefined }
           } })
