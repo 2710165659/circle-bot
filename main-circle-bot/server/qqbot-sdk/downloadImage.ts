@@ -9,10 +9,18 @@ export function mimeType(data: Buffer) {
   if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
 }
 
-export async function downloadImage(source: string, signal: AbortSignal) {
+export function imageDownloadUrl(source: string, exactHost?: string) {
+  if (!/^https:\/\//i.test(source)) return
+  const url = URL.parse(source)
+  if (!url || url.protocol !== 'https:' || url.port || url.username || url.password) return
+  const allowed = exactHost ? url.hostname === exactHost : cdnHosts.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))
+  if (allowed) return url
+}
+
+export async function downloadImage(source: string, signal: AbortSignal, exactHost?: string) {
+  const url = imageDownloadUrl(source, exactHost)
+  if (!url) return
   try {
-    const url = new URL(source)
-    if (url.protocol !== 'https:' || url.port || url.username || url.password || !cdnHosts.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) return
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) })
     if (!response.body) return
     if (!response.ok || Number(response.headers.get('content-length')) > maxBytes) {

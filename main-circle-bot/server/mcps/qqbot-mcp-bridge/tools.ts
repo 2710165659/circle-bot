@@ -28,7 +28,7 @@ export const historyImageSchema = z.strictObject({
 })
 
 export const attachmentSchema = z.strictObject({
-  source: z.string().min(1).describe('Workspace path or HTTP(S) URL.'),
+  source: z.string().min(1).describe('Workspace path, HTTP(S) URL or, for images, image.ref from deepseek_search.'),
   reference,
 })
 

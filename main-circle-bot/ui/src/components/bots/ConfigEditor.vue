@@ -17,7 +17,8 @@ const selection = computed(() => props.field === 'skills' ? draft.value.skills :
 const options = computed(() => props.field === 'skills' ? props.catalog.skills : props.catalog.tools)
 const toolKeywords = new Map(Object.entries({
   qq_send: '发送 文本 图片 文件', qq_schedule: '定时消息', qq_history: '聊天记录 搜索 引用 附件', qq_view_image: '查看图片',
-  deepseek_search: '网页搜索', deepseek_fetch: '读取网页', deepseek_ocr: '图片识别 文档识别',
+  deepseek_search: '网页搜索 图片搜索 以文搜图 以图搜图', deepseek_fetch: '读取网页', deepseek_ocr: '图片识别 文档识别',
+  deepseek_view_image: '查看搜索图片 预览 缩略图 原图',
   dsh_new_session: '新建会话', dsh_list_sessions: '会话列表', dsh_send: '委派任务', dsh_send_batch: '批量提交',
   dsh_status: '执行状态', dsh_history: '历史 进度 工具调用', dsh_interrupt: '中断任务',
   image_generate: '生图 图片生成', memory: '会话记忆', task: '定时任务 唤醒',

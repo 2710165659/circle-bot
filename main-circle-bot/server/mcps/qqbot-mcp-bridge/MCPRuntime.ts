@@ -4,6 +4,7 @@ import { callTaskTool, taskTools } from '../tasks/tools.js'
 import { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 import type { BackgroundTasks } from '../../custom-agent/BackgroundTasks.js'
 import { generateWorkspaceImage, imageTools } from '../image/tools.js'
+import type { ReadReference } from '../image/references.js'
 import type { ImageDraft } from '../../../shared/imageGeneration.js'
 import { dshConnection } from '../dsh/connection.js'
 import type { DshIntegration } from '../dsh/DshIntegration.js'
@@ -23,6 +24,7 @@ import { mcpToolKey } from './MCPConfig.js'
 import type { MCPEntry } from './MCPConfig.js'
 import { historyImageToolName } from './tools.js'
 import { callDeepSeek, deepSeekTools } from '../ds-api-mcp/tools.js'
+import { prepareSearchImages, viewSearchImage } from '../ds-api-mcp/searchImages.js'
 import { workspaceTools } from '../../../shared/workspaceTools.js'
 import { modelTools } from './modelTools.js'
 
@@ -62,8 +64,23 @@ export async function listTools(client: Client) {
 
 export class MCPRuntime {
   private readonly clients = new Map<string, { fingerprint: string; client: Client; server?: Server }>()
+  private readonly workspace: WorkspaceIntegration
   error: string | null = null
-  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration, private readonly imageConfig?: ImageDraft, private readonly tasks?: BackgroundTasks) {}
+  constructor(private readonly entries: MCPEntry[], private readonly bridge: QQBridge, private readonly allowed: (key: string) => boolean, private readonly multimodal = false, private readonly deepSeekConfig?: { baseUrl: string; apiKey: string }, private readonly dsh?: DshIntegration, private readonly imageConfig?: ImageDraft, tasks?: BackgroundTasks) {
+    this.workspace = new WorkspaceIntegration({ entries }, tasks)
+  }
+
+  private imageReader(signal: AbortSignal): ReadReference {
+    return source => {
+      this.bridge.permission.check()
+      if (typeof source === 'string') {
+        if (!this.allowed(mcpToolKey('workspace', 'workspace_read_image'))) throw new Error('Workspace image access is disabled.')
+        return this.workspace.readImage(this.bridge.permission.scope, source, signal)
+      }
+      if (!this.allowed(mcpToolKey('qq', historyImageToolName))) throw new Error('QQ image access is disabled.')
+      return this.bridge.viewHistoryImage(source, signal)
+    }
+  }
 
   private localTools(id: string) {
     const { scope } = this.bridge.permission
@@ -71,19 +88,10 @@ export class MCPRuntime {
       case 'image': {
         const settings = this.imageConfig
         if (!settings?.apiKey) throw new Error('请先配置生图服务。')
-        const workspace = new WorkspaceIntegration({ entries: this.entries })
         const defaults = JSON.stringify({ model: settings.model, size: settings.size || undefined, quality: settings.quality || undefined })
         return {
           definitions: imageTools.map(tool => ({ ...tool, description: `${tool.description} Configured defaults: ${defaults}.` })),
-          call: (_name: string, args: unknown, signal: AbortSignal) => generateWorkspaceImage(workspace, scope, settings, args, signal, source => {
-            this.bridge.permission.check()
-            if (typeof source === 'string') {
-              if (!this.allowed(mcpToolKey('workspace', 'workspace_read_image'))) throw new Error('Workspace image access is disabled.')
-              return workspace.readImage(scope, source, signal)
-            }
-            if (!this.allowed(mcpToolKey('qq', historyImageToolName))) throw new Error('QQ image access is disabled.')
-            return this.bridge.viewHistoryImage(source, signal)
-          }),
+          call: (_name: string, args: unknown, signal: AbortSignal) => generateWorkspaceImage(this.workspace, scope, settings, args, signal, this.imageReader(signal)),
         }
       }
       case 'memory': return {
@@ -94,12 +102,9 @@ export class MCPRuntime {
         definitions: taskTools,
         call: (name: string, args: unknown) => callTaskTool(this.bridge.store.data, scope, name, args),
       }
-      case 'workspace': {
-        const workspace = new WorkspaceIntegration({ entries: this.entries }, this.tasks)
-        return {
-          definitions: workspaceTools,
-          call: (name: string, args: unknown, signal: AbortSignal) => workspace.call(scope, name, args, signal),
-        }
+      case 'workspace': return {
+        definitions: workspaceTools,
+        call: (name: string, args: unknown, signal: AbortSignal) => this.workspace.call(scope, name, args, signal),
       }
       case 'qq': return {
         definitions: this.bridge.definitions(),
@@ -122,12 +127,26 @@ export class MCPRuntime {
       if (entry.id === 'deepseek') {
         if (!this.deepSeekConfig?.apiKey) continue
         for (const tool of deepSeekTools) {
+          if (tool.name === 'deepseek_view_image' && !this.multimodal) continue
           if (entry.tools && !entry.tools.includes(tool.name)) continue
           if (!this.allowed(mcpToolKey(entry.id, tool.name))) continue
           tools.push({ name: tool.name, label: tool.name, description: tool.description, parameters: z.toJSONSchema(tool.schema), executionMode: 'sequential', execute: async (_id, args, signal) => {
-            const callSignal = signal ?? new AbortController().signal
+            const { permission, store } = this.bridge
+            permission.check()
+            const callSignal = signal ? AbortSignal.any([signal, permission.signal]) : permission.signal
+            callSignal.throwIfAborted()
+            if (tool.name === 'deepseek_view_image') {
+              const { ref, size, image } = await viewSearchImage(store, permission.scope, args, callSignal)
+              permission.check()
+              return { content: [{ type: 'text', text: addResultTime(JSON.stringify({ ref, size })) }, image], details: undefined }
+            }
             const input = tool.name === 'deepseek_ocr' ? await this.bridge.prepareDeepSeekOcr(args as Record<string, unknown>, callSignal) : args as Record<string, unknown>
-            return { content: [{ type: 'text', text: addResultTime(JSON.stringify(await callDeepSeek(tool.name, input, this.deepSeekConfig!, callSignal))) }], details: undefined }
+            const result = await callDeepSeek(tool.name, input, this.deepSeekConfig!, callSignal, this.imageReader(callSignal))
+            permission.check()
+            if (tool.name === 'deepseek_search' && (input.type === 'text_to_image' || input.type === 'image_to_image')) {
+              prepareSearchImages(store, permission.scope, result)
+            }
+            return { content: [{ type: 'text', text: addResultTime(JSON.stringify(result)) }], details: undefined }
           } })
         }
         continue

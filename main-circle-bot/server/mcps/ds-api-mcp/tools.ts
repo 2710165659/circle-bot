@@ -1,13 +1,52 @@
 import { deepSeekToolDescriptions } from '../../../shared/deepSeekTools.js'
+import { imageSource, workspacePath, type ReadReference } from '../image/references.js'
+import { historyImageSchema } from '../qqbot-mcp-bridge/tools.js'
+import { viewSearchImageSchema } from './searchImages.js'
 import { z } from 'zod'
 import { basename } from 'node:path'
 
+function searchString(maxLength: number) {
+  return z.string().trim().min(1)
+    .refine(value => [...value].length <= maxLength, `Use at most ${maxLength} characters.`)
+    .meta({ maxLength })
+}
+
+const searchText = searchString(10_000)
+const coordinate = z.number().min(0).max(1).optional()
+const region = z.strictObject({
+  x_min: coordinate, y_min: coordinate, x_max: coordinate, y_max: coordinate,
+}).refine(({ x_min = 0, y_min = 0, x_max = 1, y_max = 1 }) => x_min < x_max && y_min < y_max,
+  'The crop must have positive width and height.')
+
+const searchImage = historyImageSchema.partial().extend({
+  url: searchString(8192).refine(value => {
+    const url = URL.parse(value)
+    return /^https?:\/\/[^/\\\s]/i.test(value) && url?.hostname && !url.username && !url.password
+  }, 'Use an HTTP(S) URL without credentials.').optional().describe('HTTP(S) image URL.'),
+  base64: z.base64().min(1).refine(value => Buffer.byteLength(value, 'base64') <= 32 * 1024 * 1024,
+    'Image exceeds 32 MiB.').optional().describe('Raw Base64, up to 32 MiB decoded.'),
+  source: imageSource.optional().describe('QQ message ref (m_…), {ref,index?,quoted?} or workspace path.'),
+  region: region.optional().describe('Relative crop. Defaults to the whole image.'),
+}).refine(({ url, base64, source, ref }) => [url, base64, source, ref].filter(Boolean).length === 1,
+  'Provide exactly one of ref, url, base64 or source.')
+  .refine(({ ref, index, quoted }) => !!ref || (index === undefined && quoted === undefined),
+    'Use index and quoted with a QQ message ref.')
+
 const searchSchema = z.strictObject({
-  query: z.string().trim().min(1).max(128),
+  type: z.enum(['text', 'text_to_image', 'image_to_image']).optional().meta({ default: 'text' }),
+  query: searchText.optional().describe('Required except for image_to_image.'),
+  image: searchImage.optional().describe('For image_to_image use {ref:"m_…",index?,quoted?} for QQ, {source:path} for workspace, {url} or {base64}.'),
   count: z.number().int().min(1).max(50).optional().describe('Default 10.'),
-  ori_question: z.string().trim().min(1).max(128).nullable().optional().describe('Original user question.'),
+  ori_question: searchText.nullable().optional().describe('Original user question.'),
   localization: z.string().optional().describe('IP for local results.'),
   need_content: z.boolean().optional().describe('Include page content.'),
+}).superRefine(({ type = 'text', query, image }, ctx) => {
+  if (type === 'image_to_image') {
+    if (!image) ctx.addIssue({ code: 'custom', path: ['image'], message: 'Provide an image for image_to_image.' })
+    return
+  }
+  if (!query) ctx.addIssue({ code: 'custom', path: ['query'], message: `Provide a query for ${type}.` })
+  if (image) ctx.addIssue({ code: 'custom', path: ['image'], message: 'Only image_to_image accepts an image.' })
 })
 
 const fetchSchema = z.strictObject({ url: z.string().url().describe('HTTP(S) URL.') })
@@ -17,16 +56,17 @@ const ocrSchema = z.strictObject({
 })
 
 export const deepSeekTools = [
-  { name: 'deepseek_search', description: deepSeekToolDescriptions[0].description, schema: searchSchema, endpoint: '/tools/search' },
-  { name: 'deepseek_fetch', description: deepSeekToolDescriptions[1].description, schema: fetchSchema, endpoint: '/tools/fetch' },
-  { name: 'deepseek_ocr', description: deepSeekToolDescriptions[2].description, schema: ocrSchema, endpoint: '/tools/ocr' },
+  { ...deepSeekToolDescriptions[0], schema: searchSchema, endpoint: '/tools/search' },
+  { ...deepSeekToolDescriptions[1], schema: fetchSchema, endpoint: '/tools/fetch' },
+  { ...deepSeekToolDescriptions[2], schema: ocrSchema, endpoint: '/tools/ocr' },
+  { ...deepSeekToolDescriptions[3], schema: viewSearchImageSchema },
 ] as const
 
 export type DeepSeekToolName = typeof deepSeekTools[number]['name']
 
-export async function callDeepSeek(name: string, args: Record<string, unknown>, config: { baseUrl: string; apiKey: string }, signal: AbortSignal) {
+export async function callDeepSeek(name: string, args: Record<string, unknown>, config: { baseUrl: string; apiKey: string }, signal: AbortSignal, readImage?: ReadReference) {
   const tool = deepSeekTools.find(item => item.name === name)
-  if (!tool) throw new Error('Unknown DeepSeek tool.')
+  if (!tool || !('endpoint' in tool)) throw new Error('Unknown DeepSeek API tool.')
   const endpoint = config.baseUrl.replace(/\/+$/, '').replace(/\/v1(?:\/tools)?$/, '') + '/v1' + tool.endpoint
   if (name === 'deepseek_ocr') {
     const body = ocrSchema.parse(args)
@@ -43,6 +83,14 @@ export async function callDeepSeek(name: string, args: Record<string, unknown>, 
     return result
   }
   const body = tool.schema.parse(args)
+  if ('image' in body && (body.image?.ref || body.image?.source)) {
+    if (!readImage) throw new Error('Conversation image access is unavailable.')
+    const { source, region, ...message } = body.image
+    let input = source ?? historyImageSchema.parse(message)
+    if (typeof input === 'string' && historyImageSchema.shape.ref.safeParse(input).success) input = { ref: input }
+    const image = await readImage(typeof input === 'string' ? workspacePath(input) : input)
+    body.image = { base64: image.data, region }
+  }
   const response = await fetch(endpoint, {
     method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),

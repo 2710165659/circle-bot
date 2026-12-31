@@ -7,6 +7,7 @@ import type { LiveMessage } from '../../../shared/LiveMessage.js'
 import { ConversationPermission } from './ConversationPermission.js'
 import { MessageStore } from './MessageStore.js'
 import { messageAttachments } from '../../storage/historyMessage.js'
+import { searchImageHost, searchImageLink, searchImageSource } from '../ds-api-mcp/searchImages.js'
 import { qqTools, sendSchema, historySchema, historyImageSchema, historyImageToolName, attachmentSchema, scheduleSchema, scheduleUpdateSchema, scheduleListSchema, scheduleCancelSchema } from './tools.js'
 import type { WorkspaceIntegration } from '../workspace/WorkspaceIntegration.js'
 
@@ -34,8 +35,10 @@ export class QQBridge {
       if (name === historyImageToolName) return await this.viewHistoryImage(historyImageSchema.parse(args), signal)
       if (name === 'qq_send_image' || name === 'qq_send_file') {
         const attachment = attachmentSchema.parse(args)
-        const source = await this.workspaceSource(attachment.source, signal)
-        return await this.sendAttachment({ ...attachment, source }, name === 'qq_send_image' ? 1 : 4)
+        const isImage = name === 'qq_send_image'
+        const imageUrl = isImage ? searchImageSource(this.store, this.permission.scope, attachment.source) : undefined
+        const source = imageUrl ?? await this.workspaceSource(attachment.source, signal)
+        return await this.sendAttachment({ ...attachment, source }, isImage ? 1 : 4)
       }
       const { scope } = this.permission
       if (this.schedules && name === 'qq_schedule_send') return this.schedules.create(scope, scheduleSchema.parse(args))
@@ -81,11 +84,14 @@ export class QQBridge {
     const { scope } = this.permission
     const message = this.store.find(scope, ref)
     if (message.recalled) throw new Error('Message recalled.')
-    const files = quoted ? this.store.quote(scope, message)?.attachments : messageAttachments(message)
+    const quote = quoted ? this.store.quote(scope, message) : undefined
+    const files = quoted ? quote?.attachments : messageAttachments(message)
     const image = files?.filter(file => file.image)[index - 1]
     if (!image) throw new Error('Image not found in this message.')
     if (!image.url) throw new Error('No download URL for this image.')
-    const content = await downloadImage(image.url, AbortSignal.any([signal, this.permission.signal]))
+    const direction = quoted ? quote?.direction : message.direction
+    const host = direction === 'sent' && searchImageLink(image.url) ? searchImageHost : undefined
+    const content = await downloadImage(image.url, AbortSignal.any([signal, this.permission.signal]), host)
     this.permission.check()
     if (!content) throw new Error('Could not read image. It may have expired, exceeded the size limit or come from an unsupported source.')
     return content

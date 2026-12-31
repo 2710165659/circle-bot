@@ -62,6 +62,7 @@ export class MessageStore {
         category TEXT NOT NULL, value TEXT NOT NULL,
         UNIQUE(app_id,kind,target,category,value)
       );
+      CREATE INDEX IF NOT EXISTS handles_expiry ON handles(category,json_extract(value,'$.expiresAt'));
       CREATE TABLE IF NOT EXISTS reply_sequences (
         app_id TEXT NOT NULL, message_id TEXT NOT NULL, sequence INTEGER NOT NULL,
         PRIMARY KEY(app_id,message_id)
@@ -215,7 +216,9 @@ export class MessageStore {
 
   quote(scope: ConversationScope, message: StoredMessage) {
     const reference = quoteReference(message)
-    if (reference) return quotePreview(message, reference, this.references(scope, [message]).get(reference))
+    if (!reference) return
+    const quoted = this.references(scope, [message]).get(reference)
+    return { ...quotePreview(message, reference, quoted), direction: quoted?.direction }
   }
 
   modelQuote(scope: ConversationScope, message: StoredMessage, botId?: string) {
@@ -327,6 +330,10 @@ export class MessageStore {
   updateHandle(scope: ConversationScope, category: string, ref: string, value: unknown) {
     this.resolve(scope, category, ref)
     this.db.prepare('UPDATE handles SET value=? WHERE ref=?').run(JSON.stringify(value), ref)
+  }
+
+  removeExpiredHandles(category: string) {
+    this.db.prepare("DELETE FROM handles WHERE category=? AND json_extract(value,'$.expiresAt')<=?").run(category, Date.now())
   }
 
   nextSequence(appId: string, messageId: string): number {
