@@ -102,11 +102,17 @@ test('上下文列表只返回图片编号，按实际模型输入、工具结�
   const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, ...Array(8192).fill(42)])
   const image = { type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' }
   const jpeg = { type: 'image' as const, data: '/9j/AA==', mimeType: 'image/jpeg' }
+  const search: Message = {
+    role: 'assistant', api: 'openai-completions', provider: 'openai', model: 'test', stopReason: 'toolUse', timestamp: 5,
+    content: [{ type: 'toolCall', id: 'search', name: 'deepseek_search', arguments: { type: 'image_to_image', image: { base64: image.data } } }],
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  }
   const context = [
     { role: 'user' as const, timestamp: 1, text: 'original', modelInput: { role: 'user' as const, content: [{ type: 'text' as const, text: 'seen' }, image, jpeg], timestamp: 1 } },
     { role: 'assistant' as const, timestamp: 2, text: '', message: { role: 'toolResult' as const, content: [image], toolCallId: 'id', toolName: 'workspace', isError: false, timestamp: 2 } },
     { role: 'system' as const, timestamp: 3, text: JSON.stringify({ event: 'tool_task_completed', result: [image] }) },
     { role: 'user' as const, timestamp: 4, text: 'data:image/png;base64,' + image.data },
+    { role: 'assistant' as const, timestamp: 5, text: '', message: search },
   ]
   const original = structuredClone(context)
   for (const view of ['messages', 'raw'] as const) {
@@ -114,7 +120,7 @@ test('上下文列表只返回图片编号，按实际模型输入、工具结�
     assert.ok(JSON.stringify(page).length < 2500)
     assert.equal(JSON.stringify(page).includes(image.data), false)
     assert.match(page.entries[0].preview, /seen/)
-    assert.deepEqual(page.entries.map(entry => entry.images?.length), [2, 1, 1, 1])
+    assert.deepEqual(page.entries.map(entry => entry.images?.length), [2, 1, 1, 1, 1])
     for (const entry of page.entries) {
       const id = entry.images![0]
       assert.deepEqual(contextImage(context[entry.index], id), { data: png, type: 'image/png' })

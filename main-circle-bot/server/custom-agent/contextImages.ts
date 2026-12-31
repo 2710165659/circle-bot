@@ -10,7 +10,7 @@ export function contextMessage(entry: ChatEntry) {
     images.push({ id: hash('sha256', data, 'hex'), data })
     return `[图片 ${images.length}]`
   }
-  function display(value: unknown): unknown {
+  function display(value: unknown, field?: string): unknown {
     if (typeof value === 'string') {
       if (/^\s*(?:\{|\[)/.test(value) && (value.includes('"b64_json"') || value.includes('"data"') && value.includes('image/'))) {
         let parsed
@@ -23,14 +23,15 @@ export function contextMessage(entry: ChatEntry) {
       }
       return value.replace(/data:image\/[\w+.-]+(?:;name=[^;,]*)?;base64,([A-Za-z0-9+/]+=*)/gi, (_, data) => image(data))
     }
-    if (Array.isArray(value)) return value.map(display)
+    if (Array.isArray(value)) return value.map(item => display(item))
     if (!value || typeof value !== 'object') return value
     const record = value as Record<string, unknown>
     const type = record.mimeType ?? record.mediaType
     const isImage = record.type === 'image' || typeof type === 'string' && type.startsWith('image/')
-    return Object.fromEntries(Object.entries(record).map(([key, item]) => [
-      key, typeof item === 'string' && (isImage && key === 'data' || key === 'b64_json') ? image(item) : display(item),
-    ]))
+    return Object.fromEntries(Object.entries(record).map(([key, item]) => {
+      const encodedImage = key === 'b64_json' || (isImage && key === 'data') || (field === 'image' && key === 'base64')
+      return [key, encodedImage && typeof item === 'string' ? image(item) : display(item, key)]
+    }))
   }
   return { message: display(message) as typeof message, images }
 }

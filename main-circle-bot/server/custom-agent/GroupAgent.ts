@@ -164,8 +164,12 @@ export class GroupAgent {
             tasks++
             void task.then(result => {
               if (session.controller.signal.aborted) return
-              const text = session.tasks.finish(taskId, result)
-              void this.enqueue(scope, { text, ref: work.entry?.ref }, work.run, 'system').catch(() => {})
+              const images = result.content.filter(block => block.type === 'image')
+              const text = session.tasks.finish(taskId, { ...result, content: result.content.filter(block => block.type === 'text') })
+              const message: Message | undefined = images.length ? {
+                role: 'user', content: [{ type: 'text', text: `[Internal system event]\n${text}` }, ...images], timestamp: Date.now(),
+              } : undefined
+              void this.enqueue(scope, { text, message, ref: work.entry?.ref }, work.run, 'system').catch(() => {})
             }).finally(() => { tasks--; clean() })
             return taskId
           }
