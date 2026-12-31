@@ -20,6 +20,33 @@ npm ci --prefix dsh-circle-bot
 3. 需要子任务时启用 `dsh_send` 和工作区工具。上传 Skill 后在会话中勾选，下一次模型请求会同步资源。
 4. 在「对话记录 → 模型上下文」核对实际请求。`qq_send` 的 `type` 选 `text`、`image` 或 `file`。文本填 `text`，图片和文件填 `source`。普通模型文本仅供内部使用。
 
+## 图片搜索
+
+在「AI 配置 → MCP → DeepSeek 接口工具」设置密钥，在「会话配置 → 可用工具」勾选 `deepseek_search`。需要模型看图时，再勾选 `deepseek_view_image`，并在模型设置中开启「支持图片输入」。省略 `type` 时搜索网页。
+
+- 以文搜图用 `{"type":"text_to_image","query":"雪山日出"}`。
+- 以图搜图用 `{"type":"image_to_image","image":{"url":"https://example.org/photo.jpg"}}`。可加 `query` 辅助检索，或用 `image.region` 指定 0 到 1 的相对坐标。下例只搜索 QQ 消息第一张图片的左半部分，`ref` 替换为实际消息引用。
+
+```json
+{
+  "type": "image_to_image",
+  "image": {
+    "ref": "m_12345678-1234-1234-1234-123456789012",
+    "index": 1,
+    "region": { "x_max": 0.5 }
+  }
+}
+```
+
+每次选一种图片来源。QQ 消息引用可直接写在 `image` 下，也可放在 `image.source` 对象里，需要 `qq_view_image` 权限。`index` 从 1 开始，设 `quoted: true` 可读取引用消息中的图片。取第一张图时也可写成 `"image":{"source":"m_…"}`。工作区相对路径写在 `image.source`，需要 `workspace` 的 `Read image` 权限。后端将所选图片上传给配置的 DeepSeek 服务。还可用 `image.url` 指定 HTTP(S) 地址，或在 `image.base64` 传入解码后最多 32 MiB 的纯 Base64。
+
+文搜图和图搜图会优先读取缩略图，在本地为每张图片计算 64 位感知哈希 `image.phash`。哈希相同或仅有少数比特不同的结果很可能是同一张图。搜索保留所有结果，供模型挑选。缩略图不可用时尝试原图，读取或计算失败时省略该字段。
+
+搜索结果的 `url` 指向来源网页。有 DeepSeek 图片服务（`search-image.deepseeksvc.com`）临时链接时，结果还会带当前会话专用的 `image.ref`。将下面的 `r_…` 替换成这条引用。链接有效期为 7 天，过期后重新搜索。
+
+- `deepseek_view_image({"ref":"r_…"})` 将缩略图传给模型，缩略图不可用时尝试原图。加 `"size":"original"` 可直接看原图。每次查看一张，支持 5 MiB 以内的 JPEG、PNG、GIF 和 WebP。在「对话记录 → 模型上下文」可预览模型收到的图片。
+- `qq_send({"type":"image","source":"r_…"})` 需要 `qq_send` 的图片权限。发送时优先使用 DeepSeek 的原图临时链接，只有缩略图链接时发送缩略图。
+
 ## 图片生成
 
 在「AI 配置 → MCP → 扩展功能 → 生图设置」填写 OpenAI 兼容服务的 Base URL、API Key 和模型，可选默认尺寸与质量。测试使用当前表单实际请求一张图片，仅在弹窗预览。保存后在「会话配置 → 可用工具」勾选 `image_generate` 和 `qq_send` 的图片权限。
