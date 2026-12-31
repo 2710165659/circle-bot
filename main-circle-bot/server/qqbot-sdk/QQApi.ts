@@ -2,7 +2,7 @@ import type { AccessToken } from './model/AccessToken.js'
 import type { Credentials } from './model/Credentials.js'
 
 export class QQApiError extends Error {
-  constructor(readonly status: number, readonly code?: number | string) {
+  constructor(readonly status: number, readonly code?: number | string, readonly operation = 'request') {
     super(`QQ API HTTP ${status}${code === undefined ? '' : ` (code ${code})`}`)
   }
 }
@@ -124,7 +124,8 @@ export class QQApi {
     const result = text.trim() ? JSON.parse(text) : undefined
     const code = result?.code
     if (!response.ok || (code !== undefined && code !== 0 && code !== '0')) {
-      throw new QQApiError(response.status, typeof code === 'number' || typeof code === 'string' ? code : undefined)
+      const operation = path.endsWith('/files') ? 'media upload' : path.endsWith('/messages') ? 'message delivery' : 'request'
+      throw new QQApiError(response.status, typeof code === 'number' || typeof code === 'string' ? code : undefined, operation)
     }
     if ((result === undefined || result === null) && !text.trim()) return {} as T
     if (result === undefined || result === null) throw new Error('QQ API returned an invalid response')

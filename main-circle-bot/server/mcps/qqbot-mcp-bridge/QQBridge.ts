@@ -44,7 +44,7 @@ export class QQBridge {
       if (this.schedules && name === 'qq_schedule_cancel') return this.schedules.cancel(scope, scheduleCancelSchema.parse(args).ref)
       throw new Error('Unknown tool.')
     } catch (error) {
-      if (error instanceof QQApiError) throw new Error(`QQ request failed (${error.code ?? error.status}).`, { cause: error })
+      if (error instanceof QQApiError) throw new Error(`QQ ${error.operation} failed (${error.code ?? error.status}).`, { cause: error })
       if (error instanceof Error && error.name === 'ZodError') throw new Error('Invalid tool arguments.')
       if (error instanceof Error && 'code' in error) throw new Error(`File operation failed (${String(error.code)}).`, { cause: error })
       throw error
